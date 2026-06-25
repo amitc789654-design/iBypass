@@ -1,0 +1,45 @@
+appId: com.ibypass.app
+productName: iBypass
+copyright: Copyright © 2024 iBypass
+directories:
+  buildResources: assets
+  output: dist
+files:
+  - "src/**/*"
+  - "assets/**/*"
+  - "node_modules/**/*"
+  - "!node_modules/**/{CHANGELOG.md,README.md,readme.md,readme}"
+  - "!node_modules/**/{test,__tests__,tests,powered-test,example,examples}"
+  - "!node_modules/**/*.d.ts"
+extraResources:
+  - from: assets/
+    to: assets/
+win:
+  target:
+    - target: nsis
+      arch:
+        - x64
+  icon: assets/icons/icon.ico
+  requestedExecutionLevel: asInvoker
+nsis:
+  oneClick: false
+  allowToChangeInstallationDirectory: true
+  createDesktopShortcut: true
+mac:
+  target:
+    - target: dmg
+      arch:
+        - x64
+        - arm64
+  icon: assets/icons/icon.icns
+  entitlements: build/entitlements.mac.plist
+  entitlementsInherit: build/entitlements.mac.plist
+  hardenedRuntime: true
+  gatekeeperAssess: false
+linux:
+  target:
+    - target: AppImage
+      arch:
+        - x64
+  icon: assets/icons/
+  category: Utility

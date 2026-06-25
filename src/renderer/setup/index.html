@@ -1,0 +1,196 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>iBypass — Setup</title>
+  <link rel="stylesheet" href="../shared/theme.css">
+  <link rel="stylesheet" href="setup.css">
+</head>
+<body>
+  <div class="app-shell setup">
+    <header class="titlebar">
+      <div class="titlebar__brand">
+        <img class="titlebar__logo" src="../assets/icons/image.png" alt="iBypass Logo">
+        <span class="titlebar__name">iBypass</span>
+      </div>
+      <div class="titlebar__actions">
+        <button class="titlebar__btn" id="tb-always-top" title="Always on top">
+          <svg viewBox="0 0 24 24"><path d="M12 2l3 7h7l-5.5 4.5L18 21l-6-4-6 4 1.5-7.5L2 9h7z"/></svg>
+        </button>
+        <button class="titlebar__btn" id="tb-pin" title="Pin window">
+          <svg viewBox="0 0 24 24"><path d="M12 17v5M9 3h6l1 7 4 2v3H4v-3l4-2 1-7z"/></svg>
+        </button>
+        <button class="titlebar__btn" id="tb-settings" title="Settings" style="display:none">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
+        </button>
+        <span class="titlebar__sep"></span>
+        <button class="titlebar__btn" id="tb-minimize" title="Minimize">
+          <svg viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/></svg>
+        </button>
+        <button class="titlebar__btn" id="tb-maximize" title="Maximize">
+          <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></svg>
+        </button>
+        <button class="titlebar__btn titlebar__btn--close" id="tb-close" title="Close">
+          <svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+        </button>
+      </div>
+    </header>
+
+    <main class="setup__main">
+      <div class="setup__hero">
+        <img class="setup__hero-logo" src="../assets/icons/image.png" alt="iBypass Logo">
+        <h1 class="setup__hero-title">iBypass</h1>
+        <p class="setup__hero-sub">AI Interview Assistant</p>
+      </div>
+
+      <div class="setup__steps">
+        <!-- Step 1: Resume -->
+        <section class="step" id="step-1">
+          <div class="step__header">
+            <span class="step__number">1</span>
+            <span class="step__title">Upload Resume</span>
+          </div>
+          <div class="file-zone" id="file-drop">
+            <input type="file" id="file-input" accept=".pdf,.docx,.txt" hidden>
+            <div class="file-zone__icon">
+              <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M12 16V4m0 0L8 8m4-4l4 4M4 17v1a2 2 0 002 2h12a2 2 0 002-2v-1"/></svg>
+            </div>
+            <div class="file-zone__text">
+              <span id="file-text">Drop PDF, DOCX, or TXT — or click to browse</span>
+              <span class="hint">Supported: PDF · DOCX · TXT</span>
+            </div>
+          </div>
+          <div class="parse-result" id="parse-result" hidden>
+            <div class="parse-result__status">
+              <span class="badge badge--success">Resume Parsed Successfully</span>
+            </div>
+            <div class="parse-result__section">
+              <span class="label">Skills Found</span>
+              <div class="tag-list" id="skills-list"></div>
+            </div>
+            <div class="parse-result__section">
+              <span class="label">Projects Found</span>
+              <div class="tag-list" id="projects-list"></div>
+            </div>
+          </div>
+        </section>
+
+        <!-- Step 2: Job Description -->
+        <section class="step" id="step-2">
+          <div class="step__header">
+            <span class="step__number">2</span>
+            <span class="step__title">Paste Job Description</span>
+            <div class="step__actions">
+              <span class="hint" id="jd-counter">0 chars</span>
+              <button class="btn btn--sm btn--ghost" id="btn-summarize-jd">Auto Summarize</button>
+            </div>
+          </div>
+          <textarea class="textarea jd-editor" id="input-jd" placeholder="Paste the full job description here..." rows="6"></textarea>
+          <button class="btn btn--sm" id="btn-analyze-jd">Analyze JD</button>
+          <div class="jd-summary" id="jd-summary" hidden></div>
+        </section>
+
+        <!-- Step 3: Custom Instructions -->
+        <section class="step" id="step-3">
+          <div class="step__header">
+            <span class="step__number">3</span>
+            <span class="step__title">Custom Instructions</span>
+          </div>
+          <textarea class="textarea" id="input-instructions" placeholder="e.g. Focus on React answers, use STAR format, prefer JavaScript solutions..." rows="3"></textarea>
+          <div class="instruction-chips">
+            <button type="button" class="chip" data-text="Focus on React answers">Focus on React</button>
+            <button type="button" class="chip" data-text="Answer in concise form">Concise answers</button>
+            <button type="button" class="chip" data-text="Use STAR format for behavioral questions">STAR format</button>
+            <button type="button" class="chip" data-text="Prefer JavaScript solutions for coding">JavaScript solutions</button>
+          </div>
+        </section>
+
+        <!-- Step 4: Provider -->
+        <section class="step" id="step-4">
+          <div class="step__header">
+            <span class="step__number">4</span>
+            <span class="step__title">Model Provider</span>
+          </div>
+          <div class="provider-tabs" id="provider-tabs"></div>
+        </section>
+
+        <!-- Step 5: Model -->
+        <section class="step" id="step-5">
+          <div class="step__header">
+            <span class="step__number">5</span>
+            <span class="step__title">Model Selection</span>
+          </div>
+          <select class="select" id="select-model"></select>
+        </section>
+
+        <!-- Step 6: API Key -->
+        <section class="step" id="step-6">
+          <div class="step__header">
+            <span class="step__number">6</span>
+            <span class="step__title">API Key</span>
+          </div>
+          <div class="label-row">
+            <label class="label" id="api-key-label">API Key</label>
+            <a class="link" id="link-get-key" href="#">Get a key</a>
+          </div>
+          <div class="api-key-row">
+            <input type="password" class="input" id="input-api-key" placeholder="Enter API key..." autocomplete="off">
+            <button class="btn btn--sm" id="btn-validate-key">Validate</button>
+          </div>
+          <p class="hint" id="api-key-hint"></p>
+          <div class="key-status" id="key-status">
+            <span class="badge" id="key-valid-badge">Not validated</span>
+            <span class="hint" id="key-credits"></span>
+          </div>
+        </section>
+
+        <!-- Preferences -->
+        <section class="step step--compact">
+          <div class="prefs-row">
+            <label class="pref">
+              <input type="checkbox" id="chk-minimize-tray" checked>
+              <span>Minimize to tray</span>
+            </label>
+            <label class="pref">
+              <input type="checkbox" id="chk-start-system">
+              <span>Start with system</span>
+            </label>
+            <div class="pref pref--select">
+              <span class="label">Language</span>
+              <select class="select" id="select-language">
+                <option value="auto">Auto-detect</option>
+                <option value="English">English</option>
+                <option value="Spanish">Spanish</option>
+                <option value="French">French</option>
+                <option value="German">German</option>
+                <option value="Chinese">Chinese</option>
+                <option value="Hindi">Hindi</option>
+              </select>
+            </div>
+          </div>
+        </section>
+      </div>
+
+      <div class="setup__start">
+        <button class="btn btn--primary btn--start" id="btn-start">Start Interview Assistant</button>
+        <p class="status" id="status"></p>
+      </div>
+    </main>
+
+    <footer class="app-footer">
+      <span>Developed by Yash Gaikwad</span>
+      <span class="dot"></span>
+      <span>v1.0.0</span>
+      <span class="dot"></span>
+      <span id="footer-provider">—</span>
+      <span class="dot"></span>
+      <span id="footer-model">—</span>
+    </footer>
+  </div>
+
+  <script src="../shared/providers.js"></script>
+  <script src="../shared/titlebar.js"></script>
+  <script src="setup.js"></script>
+</body>
+</html>
