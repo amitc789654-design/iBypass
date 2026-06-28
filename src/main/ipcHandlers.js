@@ -4,7 +4,7 @@
 
 'use strict';
 
-const { ipcMain, BrowserWindow, desktopCapturer, shell } = require('electron');
+const { ipcMain, BrowserWindow, desktopCapturer, shell, screen } = require('electron');
 const { getStore } = require('./store');
 const {
   createOverlayWindow,
@@ -21,7 +21,16 @@ const llmService = require('../services/llmService');
 const screenService = require('../services/screenService');
 const resumeService = require('../services/resumeService');
 const sttService = require('../services/sttService');
-const { getSystemAudioRecorder } = require('../services/audioService');
+const { 
+  getSystemAudioRecorder, 
+  startSystemAudioCapture, 
+  stopSystemAudioCapture, 
+  getSystemAudioCaptureStatus,
+  getMicAudioRecorder,
+  startMicAudioCapture,
+  stopMicAudioCapture,
+  getMicAudioCaptureStatus
+} = require('../services/audioService');
 
 function registerIpcHandlers() {
   const recorder = getSystemAudioRecorder();
@@ -85,6 +94,58 @@ function registerIpcHandlers() {
     }
   }
 
+  // Mic VAD and STT processing (same technique as interviewer)
+  const micRecorder = getMicAudioRecorder();
+  let currentMicAudioBuffer = new Float32Array();
+  let micSilenceFrames = 0;
+  const MIC_SILENCE_THRESHOLD = 15;
+  const MIC_MIN_AUDIO_FRAMES = 50;
+  let isMicSpeaking = false;
+
+  micRecorder.on('data', (chunk) => {
+    const newBuffer = new Float32Array(currentMicAudioBuffer.length + chunk.length);
+    newBuffer.set(currentMicAudioBuffer);
+    newBuffer.set(chunk, currentMicAudioBuffer.length);
+    currentMicAudioBuffer = newBuffer;
+
+    let avgAmplitude = 0;
+    for (let i = 0; i < chunk.length; i++) {
+      avgAmplitude += Math.abs(chunk[i]);
+    }
+    avgAmplitude /= chunk.length;
+
+    if (avgAmplitude > 0.01) { // Threshold for speech
+      micSilenceFrames = 0;
+      if (!isMicSpeaking) {
+        isMicSpeaking = true;
+        console.log('[MicAudio] Speech detected');
+      }
+    } else if (isMicSpeaking) {
+      micSilenceFrames++;
+      if (micSilenceFrames >= MIC_SILENCE_THRESHOLD) {
+        isMicSpeaking = false;
+        micSilenceFrames = 0;
+        if (currentMicAudioBuffer.length >= MIC_MIN_AUDIO_FRAMES) {
+          processMicAudioBuffer(currentMicAudioBuffer);
+        }
+        currentMicAudioBuffer = new Float32Array();
+      }
+    }
+  });
+
+  async function processMicAudioBuffer(buffer) {
+    try {
+      const text = await sttService.transcribeAudio(buffer, 'audio/pcm-f32');
+      console.log('[MicAudio] Transcribed text:', text);
+      const overlay = getOverlayWindow();
+      if (overlay && !overlay.isDestroyed() && text.trim()) {
+        overlay.webContents.send('ibypass:candidate-transcription', text.trim());
+      }
+    } catch (err) {
+      console.error('[MicAudio] STT error:', err);
+    }
+  }
+
   ipcMain.handle('ibypass:start', async (_event, config) => {
     try {
       const store = getStore();
@@ -95,6 +156,11 @@ function registerIpcHandlers() {
       if (config.resumeData) store.set('resumeData', config.resumeData);
       if (config.jobDescription != null) store.set('jobDescription', config.jobDescription);
       if (config.customInstructions != null) store.set('customInstructions', config.customInstructions);
+      if (config.extraInfo != null) store.set('extraInfo', config.extraInfo);
+      if (config.additionalInfo != null) store.set('additionalInfo', config.additionalInfo);
+      if (config.extraFiles != null) store.set('extraFiles', config.extraFiles);
+      if (config.autoListen != null) store.set('autoListen', config.autoListen);
+      if (config.showTranscript != null) store.set('showTranscript', config.showTranscript);
       if (config.minimizeToTray != null) store.set('minimizeToTray', config.minimizeToTray);
       if (config.startWithSystem != null) store.set('startWithSystem', config.startWithSystem);
 
@@ -121,11 +187,18 @@ function registerIpcHandlers() {
       resumeData: store.get('resumeData', null),
       jobDescription: store.get('jobDescription', ''),
       customInstructions: store.get('customInstructions', ''),
+      extraInfo: store.get('extraInfo', ''),
+      additionalInfo: store.get('additionalInfo', ''),
+      extraFiles: store.get('extraFiles', []),
+      autoListen: store.get('autoListen', true),
+      showTranscript: store.get('showTranscript', false),
       notes: store.get('notes', ''),
       minimizeToTray: store.get('minimizeToTray', true),
       startWithSystem: store.get('startWithSystem', false),
       buildNumber: process.env.BUILD_NUMBER || '1',
       glassStrength: store.get('glassStrength', 0.82),
+      chatMode: store.get('chatMode', 'interview'),
+      overlayOpacity: store.get('overlayOpacity', 0.98),
     };
   });
 
@@ -178,6 +251,44 @@ function registerIpcHandlers() {
     }
   });
 
+  ipcMain.handle('ibypass:enhanceResume', async (_event, payload) => {
+    try {
+      const summary = await llmService.enhanceResume(payload);
+      const store = getStore();
+      const existing = store.get('resumeData', {});
+      const updated = { ...existing, aiSummary: summary };
+      store.set('resumeData', updated);
+      return { success: true, summary };
+    } catch (err) {
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('ibypass:getPrimaryDisplay', () => {
+    const display = screen.getPrimaryDisplay();
+    return {
+      bounds: display.bounds,
+      scaleFactor: display.scaleFactor,
+      workArea: display.workArea,
+    };
+  });
+
+  ipcMain.on('ibypass:enterRegionCapture', (_event, bounds) => {
+    const overlay = getOverlayWindow();
+    if (!overlay || overlay.isDestroyed()) return;
+    overlay.__savedBounds = overlay.getBounds();
+    overlay.setBounds(bounds);
+    overlay.setAlwaysOnTop(true, 'screen-saver', 1);
+  });
+
+  ipcMain.on('ibypass:exitRegionCapture', () => {
+    const overlay = getOverlayWindow();
+    if (!overlay || overlay.isDestroyed()) return;
+    const saved = overlay.__savedBounds;
+    if (saved) overlay.setBounds(saved);
+    delete overlay.__savedBounds;
+  });
+
   ipcMain.handle('ibypass:validateApiKey', async (_event, { provider, apiKey, model }) => {
     try {
       const result = await llmService.validateApiKey({ provider, apiKey, model });
@@ -219,11 +330,15 @@ function registerIpcHandlers() {
           },
           question: payload.question || '',
           screenText: payload.screenText || '',
+          images: payload.images || [],
           resumeData: store.get('resumeData', null),
           jobDescription: store.get('jobDescription', ''),
           customInstructions: store.get('customInstructions', ''),
+          extraInfo: [store.get('extraInfo', ''), store.get('additionalInfo', '')].filter(Boolean).join('\n\n'),
           language: payload.language || store.get('language', 'auto'),
           conversationHistory: payload.conversationHistory || [],
+          chatMode: payload.chatMode || store.get('chatMode', 'interview'),
+          attachmentContext: payload.attachmentContext || '',
         },
         (chunk) => {
           if (overlay && !overlay.isDestroyed()) {
@@ -248,12 +363,12 @@ function registerIpcHandlers() {
 
   ipcMain.handle('ibypass:captureScreen', async () => {
     try {
-      const text = await screenService.captureAndOCR();
+      const base64 = await screenService.captureFullScreen();
       const overlay = getOverlayWindow();
       if (overlay && !overlay.isDestroyed()) {
-        overlay.webContents.send('ibypass:ocrResult', text);
+        overlay.webContents.send('ibypass:screenshotResult', base64);
       }
-      return { success: true, text };
+      return { success: true, base64 };
     } catch (err) {
       console.error('[IPC] ibypass:captureScreen error:', err);
       return { success: false, error: err.message };
@@ -325,6 +440,13 @@ function registerIpcHandlers() {
     if (overlay && !overlay.isDestroyed()) overlay.setSize(width, height, true);
   });
 
+  ipcMain.on('ibypass:setOpacity', (event, opacity) => {
+    const win = BrowserWindow.fromWebContents(event.sender);
+    if (win && !win.isDestroyed()) {
+      win.setOpacity(Number(opacity));
+    }
+  });
+
   ipcMain.on('ibypass:saveNotes', (_event, notes) => {
     getStore().set('notes', notes);
   });
@@ -336,10 +458,61 @@ function registerIpcHandlers() {
     }
   });
 
-  // ─── System Audio STT ──────────────────────────────────────────────────────
-  ipcMain.handle('ibypass:transcribeAudio', async (_event, { audioData, mimeType }) => {
+  // ─── System Audio Capture ──────────────────────────────────────────────────────
+  ipcMain.handle('ibypass:system-audio-toggle', async () => {
     try {
-      // Handle various types of audioData: ArrayBuffer, Buffer, or array
+      const currentStatus = getSystemAudioCaptureStatus();
+      if (currentStatus) {
+        stopSystemAudioCapture();
+        return { success: true, isActive: false };
+      } else {
+        startSystemAudioCapture();
+        return { success: true, isActive: true };
+      }
+    } catch (err) {
+      console.error('[IPC] ibypass:system-audio-toggle error:', err);
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('ibypass:system-audio-status', async () => {
+    try {
+      return { success: true, isActive: getSystemAudioCaptureStatus() };
+    } catch (err) {
+      console.error('[IPC] ibypass:system-audio-status error:', err);
+      return { success: false, error: err.message };
+    }
+  });
+
+  // ─── Candidate Mic Capture ──────────────────────────────────────────────────────
+  ipcMain.handle('ibypass:mic-audio-toggle', async () => {
+    try {
+      const currentStatus = getMicAudioCaptureStatus();
+      if (currentStatus) {
+        stopMicAudioCapture();
+        return { success: true, isActive: false };
+      } else {
+        startMicAudioCapture();
+        return { success: true, isActive: true };
+      }
+    } catch (err) {
+      console.error('[IPC] ibypass:mic-audio-toggle error:', err);
+      return { success: false, error: err.message };
+    }
+  });
+
+  ipcMain.handle('ibypass:mic-audio-status', async () => {
+    try {
+      return { success: true, isActive: getMicAudioCaptureStatus() };
+    } catch (err) {
+      console.error('[IPC] ibypass:mic-audio-status error:', err);
+      return { success: false, error: err.message };
+    }
+  });
+
+  // ─── System Audio STT ──────────────────────────────────────────────────────
+  ipcMain.handle('ibypass:transcribeAudio', async (_event, { audioData, mimeType, autoReply = false }) => {
+    try {
       let processedAudio;
       if (audioData instanceof ArrayBuffer) {
         processedAudio = Buffer.from(audioData);
@@ -350,13 +523,14 @@ function registerIpcHandlers() {
       } else {
         processedAudio = Buffer.from(audioData);
       }
-      
+
       const text = await sttService.transcribeAudio(processedAudio, mimeType || 'audio/webm');
 
-      // Also send to overlay as an event for the auto-reply loop
-      const overlay = getOverlayWindow();
-      if (overlay && !overlay.isDestroyed() && text.trim()) {
-        overlay.webContents.send('ibypass:transcription', text.trim());
+      if (autoReply) {
+        const overlay = getOverlayWindow();
+        if (overlay && !overlay.isDestroyed() && text.trim()) {
+          overlay.webContents.send('ibypass:transcription', text.trim());
+        }
       }
 
       return { success: true, text: text.trim() };

@@ -78,7 +78,6 @@ function createSetupWindow() {
     transparent: false,
     backgroundColor: '#0a0a0f',
     titleBarStyle: 'hidden',
-    icon: _iconPath(),
     webPreferences: _baseWebPrefs(),
     show: false,
   });
@@ -109,10 +108,14 @@ function createOverlayWindow() {
 
   const store = getStore();
   const alwaysOnTop = store.get('alwaysOnTop', true);
+  const opacity = store.get('overlayOpacity', 0.98);
 
   overlayWindow = new BrowserWindow({
-    minWidth: 900,
-    minHeight: 560,
+    width: 640,
+    height: 56,
+    minWidth: 480,
+    minHeight: 56,
+    maxWidth: 900,
     frame: false,
     transparent: true,
     backgroundColor: '#00000000',
@@ -122,12 +125,15 @@ function createOverlayWindow() {
     movable: true,
     focusable: true,
     hasShadow: true,
-    icon: _iconPath(),
+    opacity,
     webPreferences: _baseWebPrefs(),
     show: false,
   });
 
-  _applyBounds(overlayWindow, 'overlayBounds');
+  const savedBounds = getStore().get('overlayBounds', {});
+  if (savedBounds.width && savedBounds.height) {
+    _applyBounds(overlayWindow, 'overlayBounds');
+  }
   _wirePersistence(overlayWindow, 'overlayBounds');
 
   if (store.get('pinned', false)) {
@@ -137,6 +143,7 @@ function createOverlayWindow() {
   overlayWindow.loadFile(path.join(__dirname, '../renderer/overlay/index.html'));
 
   overlayWindow.once('ready-to-show', () => {
+    overlayWindow.setSkipTaskbar(true);
     overlayWindow.show();
 
     if (typeof overlayWindow.setContentProtection === 'function') {

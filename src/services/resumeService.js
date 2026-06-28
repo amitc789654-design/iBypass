@@ -8,37 +8,6 @@ const fs = require('fs/promises');
 const pdfParse = require('pdf-parse');
 const path = require('path');
 
-const SKILL_PATTERNS = [
-  /\b(React|Vue|Angular|Node\.?js|TypeScript|JavaScript|Python|Java|Go|Rust|C\+\+|PostgreSQL|MongoDB|Redis|AWS|Docker|Kubernetes|GraphQL|REST|Next\.?js|Express|FastAPI|Django|Spring|Tailwind|SQL|NoSQL|Git|CI\/CD|Microservices|System Design)\b/gi,
-];
-
-const PROJECT_INDICATORS = /^(project|built|developed|created|designed|implemented|led|architected)/i;
-
-function extractSkills(text) {
-  const found = new Set();
-  for (const pattern of SKILL_PATTERNS) {
-    const matches = text.match(pattern);
-    if (matches) {
-      matches.forEach((m) => found.add(m.charAt(0).toUpperCase() + m.slice(1).replace(/\.js/i, '.js')));
-    }
-  }
-  return [...found].slice(0, 12);
-}
-
-function extractProjects(lines) {
-  const projects = [];
-  for (const line of lines) {
-    if (PROJECT_INDICATORS.test(line) && line.length > 10 && line.length < 120) {
-      const name = line.replace(PROJECT_INDICATORS, '').trim().split(/[—–\-:,]/)[0].trim();
-      if (name.length > 3) projects.push(name.slice(0, 60));
-    }
-    if (/^[A-Z][\w\s]{3,40}(Platform|System|App|Application|Portal|Dashboard|Tool|Service)$/i.test(line)) {
-      projects.push(line.trim());
-    }
-  }
-  return [...new Set(projects)].slice(0, 6);
-}
-
 async function parseResume(filePath) {
   const ext = path.extname(filePath).toLowerCase();
   let text = '';
@@ -47,25 +16,30 @@ async function parseResume(filePath) {
     const buffer = await fs.readFile(filePath);
     const pdfData = await pdfParse(buffer);
     text = pdfData.text;
-  } else if (ext === '.txt' || ext === '.docx') {
+  } else if (ext === '.txt') {
     text = await fs.readFile(filePath, 'utf-8');
-    if (ext === '.docx' && text.includes('\0')) {
-      throw new Error('DOCX parsing is limited — please export as PDF or TXT for best results.');
+  } else if (ext === '.docx' || ext === '.doc') {
+    text = await fs.readFile(filePath, 'utf-8');
+    if (text.includes('\0')) {
+      const strings = text.match(/[\x20-\x7E\s]{4,}/g) || [];
+      text = strings.join(' ').replace(/\s+/g, ' ');
+      if (!text.trim()) {
+        throw new Error('DOCX format requires conversion — please export as PDF or TXT for best results.');
+      }
     }
   } else {
     throw new Error('Unsupported file type. Use PDF, DOCX, or TXT.');
   }
 
-  const lines = text.split(/\r?\n/).map((l) => l.trim()).filter(Boolean);
-  const skills = extractSkills(text);
-  const projects = extractProjects(lines);
+  const cleaned = text.replace(/\r\n/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
+  const words = cleaned.split(/\s+/).filter(Boolean);
 
   return {
-    rawText: text,
-    lines,
+    rawText: cleaned,
     fileName: path.basename(filePath),
-    skills,
-    projects,
+    charCount: cleaned.length,
+    wordCount: words.length,
+    preview: cleaned.slice(0, 400),
     parsed: true,
   };
 }

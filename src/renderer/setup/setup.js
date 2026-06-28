@@ -5,7 +5,9 @@ const CATALOG = window.PROVIDER_CATALOG;
 
 const dom = {
   providerTabs: document.getElementById('provider-tabs'),
-  selectModel: document.getElementById('select-model'),
+  modelGrid: document.getElementById('model-grid'),
+  modelDetailCaps: document.getElementById('model-detail-caps'),
+  modelDetailNote: document.getElementById('model-detail-note'),
   inputApiKey: document.getElementById('input-api-key'),
   apiKeyLabel: document.getElementById('api-key-label'),
   apiKeyHint: document.getElementById('api-key-hint'),
@@ -17,15 +19,23 @@ const dom = {
   fileInput: document.getElementById('file-input'),
   fileText: document.getElementById('file-text'),
   parseResult: document.getElementById('parse-result'),
-  skillsList: document.getElementById('skills-list'),
-  projectsList: document.getElementById('projects-list'),
+  resumeBadge: document.getElementById('resume-badge'),
+  resumeMeta: document.getElementById('resume-meta'),
+  resumePreview: document.getElementById('resume-preview'),
+  btnEnhanceResume: document.getElementById('btn-enhance-resume'),
   inputJd: document.getElementById('input-jd'),
   jdCounter: document.getElementById('jd-counter'),
   btnSummarizeJd: document.getElementById('btn-summarize-jd'),
-  btnAnalyzeJd: document.getElementById('btn-analyze-jd'),
   jdSummary: document.getElementById('jd-summary'),
   inputInstructions: document.getElementById('input-instructions'),
+  inputExtraInfo: document.getElementById('input-extra-info'),
+  inputAdditionalInfo: document.getElementById('input-additional-info'),
+  extraFileDrop: document.getElementById('extra-file-drop'),
+  extraFileInput: document.getElementById('extra-file-input'),
+  extraFileList: document.getElementById('extra-file-list'),
   selectLanguage: document.getElementById('select-language'),
+  chkAutoListen: document.getElementById('chk-auto-listen'),
+  chkShowTranscript: document.getElementById('chk-show-transcript'),
   chkMinimizeTray: document.getElementById('chk-minimize-tray'),
   chkStartSystem: document.getElementById('chk-start-system'),
   btnStart: document.getElementById('btn-start'),
@@ -36,7 +46,9 @@ const dom = {
 
 let providers = {};
 let activeProvider = 'google';
+let selectedModel = '';
 let resumeData = null;
+let extraFiles = [];
 let keyValid = false;
 
 function defaultProviders() {
@@ -45,7 +57,7 @@ function defaultProviders() {
     const cat = CATALOG[id];
     defaults[id] = {
       apiKey: '',
-      model: cat.models[0],
+      model: cat.models?.[0] || '',
       serviceProvider: resolveProviderKey(id),
     };
   });
@@ -61,15 +73,24 @@ async function init() {
     providers = { ...providers, ...cfg.providers };
   }
   activeProvider = normalizeProviderId(cfg.activeProvider || 'google');
+  selectedModel = providers[activeProvider]?.model || CATALOG[activeProvider]?.models?.[0] || '';
+
   if (cfg.language) dom.selectLanguage.value = cfg.language;
   if (cfg.jobDescription) dom.inputJd.value = cfg.jobDescription;
   if (cfg.customInstructions) dom.inputInstructions.value = cfg.customInstructions;
+  if (cfg.extraInfo) dom.inputExtraInfo.value = cfg.extraInfo;
+  if (cfg.additionalInfo) dom.inputAdditionalInfo.value = cfg.additionalInfo;
+  if (cfg.extraFiles?.length) extraFiles = cfg.extraFiles;
   if (cfg.minimizeToTray != null) dom.chkMinimizeTray.checked = cfg.minimizeToTray;
   if (cfg.startWithSystem != null) dom.chkStartSystem.checked = cfg.startWithSystem;
+  if (cfg.autoListen != null) dom.chkAutoListen.checked = cfg.autoListen;
+  if (cfg.showTranscript != null) dom.chkShowTranscript.checked = cfg.showTranscript;
+
   resumeData = cfg.resumeData || null;
 
   updateProviderUI();
   renderResumeResult(resumeData);
+  renderExtraFiles();
   updateJdCounter();
   updateFooter();
   initTitlebar({ mode: 'setup' });
@@ -78,8 +99,48 @@ async function init() {
 
 function buildProviderTabs() {
   dom.providerTabs.innerHTML = Object.entries(CATALOG).map(([id, cat]) =>
-    `<button class="provider-tab" data-provider="${id}">${cat.label}</button>`
+    `<button class="provider-tab${cat.supported ? '' : ' provider-tab--disabled'}" data-provider="${id}"${cat.supported ? '' : ' title="Coming soon"'}>${cat.label}</button>`
   ).join('');
+}
+
+function buildModelGrid() {
+  const cat = CATALOG[activeProvider];
+  if (!cat?.models?.length) {
+    dom.modelGrid.innerHTML = '<p class="hint">No models available for this provider.</p>';
+    return;
+  }
+
+  dom.modelGrid.innerHTML = cat.models.map((model) => {
+    const caps = getModelCapabilities(activeProvider, model);
+    const active = model === selectedModel ? ' model-card--active' : '';
+    return `
+      <button type="button" class="model-card${active}" data-model="${escapeHtml(model)}">
+        <span class="model-card__name">${escapeHtml(model)}</span>
+        <span class="model-card__caps">${renderCapabilityBadges(caps, true)}</span>
+      </button>`;
+  }).join('');
+
+  dom.modelGrid.querySelectorAll('.model-card').forEach((card) => {
+    card.addEventListener('click', () => {
+      selectedModel = card.dataset.model;
+      saveCurrentProviderState();
+      buildModelGrid();
+      updateModelDetail();
+      updateFooter();
+    });
+  });
+}
+
+function updateModelDetail() {
+  const caps = getModelCapabilities(activeProvider, selectedModel);
+  dom.modelDetailCaps.innerHTML = renderCapabilityBadges(caps, false);
+
+  const notes = [];
+  if (!caps.vision) notes.push('Screenshots/images use attach-then-send; vision models analyze directly.');
+  if (!caps.stt) notes.push('Voice uses local Whisper or your OpenAI/Gemini key for STT.');
+  if (!caps.audio) notes.push('No native audio chat — text + local STT pipeline.');
+  if (caps.vision && caps.stt) notes.push('Full multimodal: screenshots, voice, and text all supported.');
+  dom.modelDetailNote.textContent = notes.join(' ');
 }
 
 function updateProviderUI() {
@@ -92,50 +153,60 @@ function updateProviderUI() {
   dom.apiKeyHint.textContent = cat.hint;
   dom.linkGetKey.href = cat.link;
 
-  dom.selectModel.innerHTML = '';
-  const group = document.createElement('optgroup');
-  group.label = cat.label;
-  cat.models.forEach((model) => {
-    const opt = document.createElement('option');
-    opt.value = model;
-    opt.textContent = model;
-    group.appendChild(opt);
-  });
-  dom.selectModel.appendChild(group);
-
   const saved = providers[activeProvider] || {};
+  selectedModel = saved.model || cat.models?.[0] || '';
   dom.inputApiKey.value = saved.apiKey || '';
-  dom.selectModel.value = saved.model || cat.models[0];
+
+  buildModelGrid();
+  updateModelDetail();
+
   keyValid = false;
   dom.keyValidBadge.textContent = 'Not validated';
   dom.keyValidBadge.className = 'badge';
   dom.keyCredits.textContent = '';
+  dom.btnEnhanceResume.hidden = !cat.supported;
   updateFooter();
 }
 
 function updateFooter() {
   const cat = CATALOG[activeProvider];
   dom.footerProvider.textContent = cat?.label || '—';
-  dom.footerModel.textContent = dom.selectModel.value || '—';
+  dom.footerModel.textContent = selectedModel || '—';
 }
 
 function renderResumeResult(data) {
   if (!data?.parsed) {
     dom.parseResult.hidden = true;
-    if (data?.fileName) {
-      dom.fileText.textContent = data.fileName;
-    }
+    if (data?.fileName) dom.fileText.textContent = data.fileName;
     return;
   }
 
   dom.fileText.textContent = data.fileName;
   dom.parseResult.hidden = false;
+  dom.resumeBadge.textContent = data.aiSummary ? 'Resume Enhanced' : 'Resume Ready';
+  dom.resumeMeta.textContent = `${data.fileName} · ${data.wordCount || 0} words · ${data.charCount || 0} chars`;
+  dom.resumePreview.textContent = data.preview || data.rawText?.slice(0, 400) || '';
+}
 
-  dom.skillsList.innerHTML = (data.skills?.length ? data.skills : ['No skills detected'])
-    .map((s) => `<span class="tag tag--skill">${escapeHtml(s)}</span>`).join('');
+function renderExtraFiles() {
+  if (!extraFiles.length) {
+    dom.extraFileList.innerHTML = '';
+    return;
+  }
+  dom.extraFileList.innerHTML = extraFiles.map((f, idx) => `
+    <div class="extra-file-chip">
+      <span class="extra-file-chip__name">${escapeHtml(f.name)}</span>
+      <span class="hint">${f.charCount || 0} chars</span>
+      <button type="button" class="extra-file-chip__remove" data-idx="${idx}" title="Remove">×</button>
+    </div>
+  `).join('');
 
-  dom.projectsList.innerHTML = (data.projects?.length ? data.projects : ['No projects detected'])
-    .map((p) => `<span class="tag">${escapeHtml(p)}</span>`).join('');
+  dom.extraFileList.querySelectorAll('.extra-file-chip__remove').forEach((btn) => {
+    btn.addEventListener('click', () => {
+      extraFiles.splice(parseInt(btn.dataset.idx, 10), 1);
+      renderExtraFiles();
+    });
+  });
 }
 
 function updateJdCounter() {
@@ -146,8 +217,8 @@ function saveCurrentProviderState() {
   providers[activeProvider] = {
     ...providers[activeProvider],
     apiKey: dom.inputApiKey.value.trim(),
-    model: dom.selectModel.value,
-    apiModel: resolveApiModel(activeProvider, dom.selectModel.value),
+    model: selectedModel,
+    apiModel: resolveApiModel(activeProvider, selectedModel),
     serviceProvider: resolveProviderKey(activeProvider),
   };
 }
@@ -155,15 +226,10 @@ function saveCurrentProviderState() {
 function bindEvents() {
   dom.providerTabs.addEventListener('click', (e) => {
     const tab = e.target.closest('.provider-tab');
-    if (!tab) return;
+    if (!tab || tab.classList.contains('provider-tab--disabled')) return;
     saveCurrentProviderState();
     activeProvider = tab.dataset.provider;
     updateProviderUI();
-  });
-
-  dom.selectModel.addEventListener('change', () => {
-    saveCurrentProviderState();
-    updateFooter();
   });
 
   dom.inputApiKey.addEventListener('input', () => {
@@ -178,6 +244,8 @@ function bindEvents() {
   });
 
   dom.btnValidateKey.addEventListener('click', validateKey);
+  dom.btnEnhanceResume?.addEventListener('click', enhanceResume);
+
   dom.fileDrop.addEventListener('click', () => dom.fileInput.click());
   dom.fileDrop.addEventListener('dragover', (e) => e.preventDefault());
   dom.fileDrop.addEventListener('drop', async (e) => {
@@ -190,10 +258,23 @@ function bindEvents() {
     if (file?.path) await loadFile(file.path);
   });
 
-  dom.inputJd.addEventListener('input', updateJdCounter);
+  dom.extraFileDrop.addEventListener('click', () => dom.extraFileInput.click());
+  dom.extraFileDrop.addEventListener('dragover', (e) => e.preventDefault());
+  dom.extraFileDrop.addEventListener('drop', async (e) => {
+    e.preventDefault();
+    for (const file of e.dataTransfer.files || []) {
+      if (file?.path) await loadExtraFile(file.path, file.name);
+    }
+  });
+  dom.extraFileInput.addEventListener('change', async (e) => {
+    for (const file of e.target.files || []) {
+      if (file?.path) await loadExtraFile(file.path, file.name);
+    }
+    e.target.value = '';
+  });
 
+  dom.inputJd.addEventListener('input', updateJdCounter);
   dom.btnSummarizeJd.addEventListener('click', summarizeJd);
-  dom.btnAnalyzeJd.addEventListener('click', summarizeJd);
 
   document.querySelectorAll('.chip').forEach((chip) => {
     chip.addEventListener('click', () => {
@@ -212,9 +293,57 @@ async function loadFile(filePath) {
   if (result.success) {
     resumeData = result.data;
     renderResumeResult(resumeData);
-    dom.status.textContent = 'Resume ready.';
+    dom.status.textContent = 'Resume ready — full text will be sent to AI.';
   } else {
     dom.status.textContent = `Error: ${result.error}`;
+  }
+}
+
+async function loadExtraFile(filePath, fileName) {
+  dom.status.textContent = `Parsing ${fileName}...`;
+  const result = await api.parseFile(filePath);
+  if (result.success) {
+    extraFiles.push({
+      name: fileName,
+      content: result.text.slice(0, 12000),
+      charCount: result.text.length,
+    });
+    renderExtraFiles();
+    dom.status.textContent = `${fileName} attached as context.`;
+  } else {
+    dom.status.textContent = `Error: ${result.error}`;
+  }
+}
+
+async function enhanceResume() {
+  if (!resumeData?.rawText) {
+    dom.status.textContent = 'Upload a resume first.';
+    return;
+  }
+  saveCurrentProviderState();
+  if (!providers[activeProvider]?.apiKey) {
+    dom.status.textContent = 'Enter API key to enhance resume with AI.';
+    return;
+  }
+
+  dom.btnEnhanceResume.disabled = true;
+  dom.status.textContent = 'AI is analyzing resume...';
+
+  const result = await api.enhanceResume({
+    rawText: resumeData.rawText,
+    provider: resolveProviderKey(activeProvider),
+    apiKey: dom.inputApiKey.value.trim(),
+    model: resolveApiModel(activeProvider, selectedModel),
+  });
+
+  dom.btnEnhanceResume.disabled = false;
+
+  if (result.success) {
+    resumeData = { ...resumeData, aiSummary: result.summary };
+    renderResumeResult(resumeData);
+    dom.status.textContent = 'Resume enhanced for AI context.';
+  } else {
+    dom.status.textContent = `Enhance failed: ${result.error}`;
   }
 }
 
@@ -230,13 +359,10 @@ async function validateKey() {
   dom.keyValidBadge.textContent = 'Validating...';
   dom.keyValidBadge.className = 'badge';
 
-  const serviceProvider = resolveProviderKey(activeProvider);
-  const apiModel = resolveApiModel(activeProvider, dom.selectModel.value);
-
   const result = await api.validateApiKey({
-    provider: serviceProvider,
+    provider: resolveProviderKey(activeProvider),
     apiKey,
-    model: apiModel,
+    model: resolveApiModel(activeProvider, selectedModel),
   });
 
   if (result.valid) {
@@ -274,7 +400,7 @@ async function summarizeJd() {
     text,
     provider: resolveProviderKey(activeProvider),
     apiKey: dom.inputApiKey.value.trim(),
-    model: resolveApiModel(activeProvider, dom.selectModel.value),
+    model: resolveApiModel(activeProvider, selectedModel),
   });
 
   dom.btnSummarizeJd.disabled = false;
@@ -286,6 +412,17 @@ async function summarizeJd() {
   } else {
     dom.status.textContent = `Summarize failed: ${result.error}`;
   }
+}
+
+function buildCombinedExtraInfo() {
+  const parts = [];
+  if (dom.inputExtraInfo.value.trim()) parts.push(dom.inputExtraInfo.value.trim());
+  if (dom.inputAdditionalInfo.value.trim()) parts.push(dom.inputAdditionalInfo.value.trim());
+  if (extraFiles.length) {
+    const fileBlock = extraFiles.map((f) => `### File: ${f.name}\n${f.content}`).join('\n\n');
+    parts.push(fileBlock);
+  }
+  return parts.join('\n\n---\n\n');
 }
 
 async function start() {
@@ -306,6 +443,11 @@ async function start() {
     resumeData,
     jobDescription: dom.inputJd.value.trim(),
     customInstructions: dom.inputInstructions.value.trim(),
+    extraInfo: buildCombinedExtraInfo(),
+    additionalInfo: dom.inputAdditionalInfo.value.trim(),
+    extraFiles,
+    autoListen: dom.chkAutoListen.checked,
+    showTranscript: dom.chkShowTranscript.checked,
     minimizeToTray: dom.chkMinimizeTray.checked,
     startWithSystem: dom.chkStartSystem.checked,
   });
@@ -324,7 +466,6 @@ function escapeHtml(text) {
   return d.innerHTML;
 }
 
-// Minimal markdown for JD summary (marked may not be loaded)
 const marked = {
   parse: (md) => md.replace(/\n/g, '<br>').replace(/\*\*(.*?)\*\*/g, '<strong>$1</strong>').replace(/^- (.+)/gm, '<li>$1</li>').replace(/(<li>.*<\/li>)/s, '<ul>$1</ul>'),
 };

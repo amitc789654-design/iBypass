@@ -202,6 +202,10 @@ body {
   -webkit-app-region: no-drag;
 }
 
+.titlebar__actions--window {
+  margin-left: auto;
+}
+
 .titlebar__btn {
   width: 30px;
   height: 30px;
@@ -225,7 +229,8 @@ body {
   transform: scale(0.94);
 }
 
-.titlebar__btn.active {
+.titlebar__btn.active,
+.composer__tool.active {
   color: var(--accent-emerald);
   background: rgba(0, 212, 170, 0.12);
 }

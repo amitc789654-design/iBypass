@@ -43,45 +43,60 @@ async function transcribeAudio(audioData, mimeType = 'audio/pcm-f32') {
   }
 
   const getWavBuffer = () => float32ToWav(float32Array, 16000);
-
   const store = getStore();
   const providers = store.get('providers', {});
+  let activeProvider = store.get('activeProvider', 'google');
+  if (activeProvider === 'gemini') activeProvider = 'google';
 
-  // Try online Whisper if available
+  const activeConfig = providers[activeProvider];
+  const serviceProvider = activeConfig?.serviceProvider || (activeProvider === 'google' ? 'gemini' : activeProvider);
+
+  // Prefer active provider STT if supported
+  if (serviceProvider === 'gemini') {
+    const googleConfig = providers.google || providers.gemini;
+    if (googleConfig?.apiKey) {
+      try {
+        const wav = getWavBuffer();
+        return await _transcribeGemini(googleConfig.apiKey, wav, 'audio/wav');
+      } catch (err) {
+        console.warn('[STT] Gemini STT failed:', err.message);
+      }
+    }
+  }
+
+  if (serviceProvider === 'openai' || providers.openai?.apiKey) {
+    const openaiConfig = providers.openai;
+    if (openaiConfig?.apiKey) {
+      try {
+        const wav = getWavBuffer();
+        return await _transcribeWhisper(openaiConfig.apiKey, wav, 'audio/wav');
+      } catch (err) {
+        console.warn('[STT] OpenAI Whisper failed:', err.message);
+      }
+    }
+  }
+
+  // Fallback: try any configured provider with STT support
   const openaiConfig = providers.openai;
   if (openaiConfig?.apiKey) {
     try {
       const wav = getWavBuffer();
       return await _transcribeWhisper(openaiConfig.apiKey, wav, 'audio/wav');
     } catch (err) {
-      console.warn('[STT] Online Whisper failed, falling back to local. Error:', err.message);
+      console.warn('[STT] Online Whisper failed, falling back. Error:', err.message);
     }
   }
 
-  // Try online Gemini if available
   const googleConfig = providers.google || providers.gemini;
   if (googleConfig?.apiKey) {
     try {
       const wav = getWavBuffer();
       return await _transcribeGemini(googleConfig.apiKey, wav, 'audio/wav');
     } catch (err) {
-      console.warn('[STT] Online Gemini failed, falling back to local. Error:', err.message);
+      console.warn('[STT] Online Gemini failed, falling back. Error:', err.message);
     }
   }
 
-  // Try any provider that has an OpenAI-compatible endpoint
-  for (const [, config] of Object.entries(providers)) {
-    if (config?.apiKey && config.serviceProvider === 'openai') {
-      try {
-        const wav = getWavBuffer();
-        return await _transcribeWhisper(config.apiKey, wav, 'audio/wav');
-      } catch (err) {
-        console.warn('[STT] Online fallback provider failed. Error:', err.message);
-      }
-    }
-  }
-
-  // Fallback to local offline Whisper
   return await _transcribeLocal(float32Array);
 }
 

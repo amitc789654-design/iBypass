@@ -155,7 +155,136 @@ class SystemAudioRecorder extends EventEmitter {
   }
 }
 
+class MicAudioRecorder extends EventEmitter {
+  constructor() {
+    super();
+    this.rtAudio = null;
+    this.streamId = null;
+    this.isRecording = false;
+    this.audioBuffer = [];
+    this.sampleRate = 16000; // 16kHz for Whisper
+    this.channels = 1; // Mono
+    this.frameSize = 512;
+  }
+
+  // List available devices
+  listDevices() {
+    if (!this.rtAudio) {
+      this.rtAudio = new RtAudio(RtAudioApi.WINDOWS_WASAPI);
+    }
+    return this.rtAudio.getDevices();
+  }
+
+  // Find the default input device (microphone)
+  getDefaultInputDevice() {
+    const devices = this.listDevices();
+    const defaultInputDevice = devices.find(d => d.isDefaultInput);
+    return defaultInputDevice;
+  }
+
+  // Start microphone capture
+  start() {
+    if (this.isRecording) return;
+
+    try {
+      if (!this.rtAudio) {
+        this.rtAudio = new RtAudio(RtAudioApi.WINDOWS_WASAPI);
+      }
+
+      const inputDevice = this.getDefaultInputDevice();
+      if (!inputDevice) {
+        throw new Error('No default input device found');
+      }
+
+      // Configure parameters to capture from microphone
+      const inputParams = {
+        deviceId: inputDevice.id,
+        nChannels: 1, // Capture mono
+        firstChannel: 0
+      };
+
+      this.streamId = this.rtAudio.openStream(
+        null, // No output stream
+        inputParams,
+        RtAudioFormat.RTAUDIO_SINT16,
+        44100, // Native input sample rate
+        this.frameSize,
+        'MicAudioCapture',
+        (inputBuffer) => {
+          this._processAudioChunk(inputBuffer);
+        },
+        null,
+        0,
+        (type, msg) => {
+          console.error('[MicAudio] RtAudio error:', type, msg);
+          this.emit('error', new Error(msg));
+        }
+      );
+
+      this.rtAudio.start(this.streamId);
+      this.isRecording = true;
+      this.audioBuffer = [];
+      console.log('[MicAudio] Microphone capture started');
+      this.emit('started');
+    } catch (err) {
+      console.error('[MicAudio] Failed to start microphone capture:', err);
+      this.emit('error', err);
+    }
+  }
+
+  // Stop microphone capture
+  stop() {
+    if (!this.isRecording) return;
+
+    try {
+      if (this.streamId !== null) {
+        this.rtAudio.stop(this.streamId);
+        this.rtAudio.closeStream(this.streamId);
+        this.streamId = null;
+      }
+      this.isRecording = false;
+      console.log('[MicAudio] Microphone capture stopped');
+      this.emit('stopped');
+    } catch (err) {
+      console.error('[MicAudio] Failed to stop microphone capture:', err);
+      this.emit('error', err);
+    }
+  }
+
+  // Process chunk: convert 44.1kHz mono SINT16 to 16kHz mono Float32
+  _processAudioChunk(inputBuffer) {
+    const int16Array = new Int16Array(inputBuffer.buffer, inputBuffer.byteOffset, inputBuffer.length / 2);
+
+    // Resample mono from 44100 to 16000
+    const resampled = new Float32Array(Math.floor(int16Array.length * this.sampleRate / 44100));
+    const ratio = 44100 / this.sampleRate;
+    for (let i = 0; i < resampled.length; i++) {
+      const srcIndex = Math.floor(i * ratio);
+      resampled[i] = int16Array[srcIndex] / 32768.0; // Normalize
+    }
+
+    this.audioBuffer.push(resampled);
+    this.emit('data', resampled);
+  }
+
+  getAudioBuffer() {
+    const totalLength = this.audioBuffer.reduce((sum, chunk) => sum + chunk.length, 0);
+    const result = new Float32Array(totalLength);
+    let offset = 0;
+    for (const chunk of this.audioBuffer) {
+      result.set(chunk, offset);
+      offset += chunk.length;
+    }
+    return result;
+  }
+
+  clearAudioBuffer() {
+    this.audioBuffer = [];
+  }
+}
+
 let systemAudioRecorder = null;
+let isSystemAudioRecording = false;
 
 function getSystemAudioRecorder() {
   if (!systemAudioRecorder) {
@@ -164,7 +293,66 @@ function getSystemAudioRecorder() {
   return systemAudioRecorder;
 }
 
+function startSystemAudioCapture() {
+  if (isSystemAudioRecording) return;
+  const recorder = getSystemAudioRecorder();
+  recorder.start();
+  isSystemAudioRecording = true;
+  return true;
+}
+
+function stopSystemAudioCapture() {
+  if (!isSystemAudioRecording) return;
+  const recorder = getSystemAudioRecorder();
+  recorder.stop();
+  isSystemAudioRecording = false;
+  return true;
+}
+
+function getSystemAudioCaptureStatus() {
+  return isSystemAudioRecording;
+}
+
+let micAudioRecorder = null;
+let isMicAudioRecording = false;
+
+function getMicAudioRecorder() {
+  if (!micAudioRecorder) {
+    micAudioRecorder = new MicAudioRecorder();
+  }
+  return micAudioRecorder;
+}
+
+function startMicAudioCapture() {
+  if (isMicAudioRecording) return;
+  const recorder = getMicAudioRecorder();
+  recorder.start();
+  isMicAudioRecording = true;
+  return true;
+}
+
+function stopMicAudioCapture() {
+  if (!isMicAudioRecording) return;
+  const recorder = getMicAudioRecorder();
+  recorder.stop();
+  isMicAudioRecording = false;
+  return true;
+}
+
+function getMicAudioCaptureStatus() {
+  return isMicAudioRecording;
+}
+
 module.exports = {
   getSystemAudioRecorder,
-  SystemAudioRecorder
+  SystemAudioRecorder,
+  startSystemAudioCapture,
+  stopSystemAudioCapture,
+  getSystemAudioCaptureStatus,
+
+  getMicAudioRecorder,
+  MicAudioRecorder,
+  startMicAudioCapture,
+  stopMicAudioCapture,
+  getMicAudioCaptureStatus
 };

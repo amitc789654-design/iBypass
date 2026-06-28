@@ -1,44 +1,27 @@
 /**
  * src/services/screenService.js
  * ─────────────────────────────────────────────────────────────────────────────
- * iBypass — Screen Capture & OCR (Tesseract.js)
+ * iBypass — Screen Capture
  *
- * Captures the primary display and runs OCR to extract on-screen text.
+ * Captures the primary display.
  * ─────────────────────────────────────────────────────────────────────────────
  */
 
 'use strict';
 
 const screenshot = require('screenshot-desktop');
-const Tesseract = require('tesseract.js');
-const fs = require('fs/promises');
-const path = require('path');
-const os = require('os');
 
-async function captureAndOCR() {
-  const tempDir = os.tmpdir();
-  const imgPath = path.join(tempDir, `ibypass-capture-${Date.now()}.png`);
-
+async function captureFullScreen() {
   try {
-    // Capture screen
-    await screenshot({ filename: imgPath });
-
-    // Run OCR
-    const result = await Tesseract.recognize(imgPath, 'eng', {
-      logger: () => {} // Suppress verbose logs
-    });
-
-    // Cleanup temp file
-    await fs.unlink(imgPath).catch(() => {});
-
-    return result.data.text.trim();
+    // Capture screen and get as base64
+    const imgBuffer = await screenshot({ format: 'png' });
+    return imgBuffer.toString('base64');
   } catch (err) {
-    console.error('[ScreenService] Capture/OCR error:', err);
-    await fs.unlink(imgPath).catch(() => {}); // Cleanup even on error
+    console.error('[ScreenService] Capture error:', err);
     throw err;
   }
 }
 
 module.exports = {
-  captureAndOCR,
+  captureFullScreen,
 };

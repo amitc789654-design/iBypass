@@ -17,12 +17,7 @@ function initStore() {
     schema: {
       providers: {
         type: 'object',
-        default: {
-          google: {
-            apiKey: 'AQ.Ab8RN6KEXNjA3yElLoBeVD2ODQdUHjOIL2uMlbYWKHgQ_mLWpw',
-            model: 'gemini-flash-latest'
-          }
-        }
+        default: {},
       },
       activeProvider: {
         type: 'string',
@@ -43,6 +38,34 @@ function initStore() {
       customInstructions: {
         type: 'string',
         default: '',
+      },
+      extraInfo: {
+        type: 'string',
+        default: '',
+      },
+      additionalInfo: {
+        type: 'string',
+        default: '',
+      },
+      extraFiles: {
+        type: 'array',
+        default: [],
+      },
+      autoListen: {
+        type: 'boolean',
+        default: true,
+      },
+      showTranscript: {
+        type: 'boolean',
+        default: false,
+      },
+      chatMode: {
+        type: 'string',
+        default: 'interview',
+      },
+      glassStrength: {
+        type: 'number',
+        default: 0.82,
       },
       overlayOpacity: {
         type: 'number',

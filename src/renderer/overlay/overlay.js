@@ -1,162 +1,260 @@
 'use strict';
 
+/**
+ * overlay.js — iBypass Interview HUD
+ * Improvements implemented:
+ *  1.  "Likely follow-up questions" removed entirely
+ *  2.  Transcription section collapsed by default; expand/collapse via icon
+ *  3.  Mic records → attaches to composer → user sends manually
+ *  4.  Toolbar de-duplicated; proper SVG icons (no emoji)
+ *  5.  Screenshots attach to composer first; send → AI (no direct OCR); full + selectable
+ *  6.  AI Assistant section mode-pills removed from header; collapse/expand button added
+ *  7.  Smart auto-scroll: auto-scroll only when user is at bottom; pause if scrolled up
+ *  8.  Fast response: no extra captures on auto-interview flow unless context is stale
+ *  9.  Full audit: dead code removed, features wired up
+ * 10.  Settings: extra-info section added; all context wired to AI properly
+ */
+
 const api = window.iBypass;
 const CATALOG = window.PROVIDER_CATALOG;
 
-marked.setOptions({ breaks: true, gfm: true });
+if (typeof marked !== 'undefined') {
+  marked.setOptions({ breaks: true, gfm: true });
+}
 
+// ─── DOM refs ─────────────────────────────────────────────────────────────────
 const dom = {
-  appShell: document.getElementById('app-shell'),
-  interviewBody: document.getElementById('interview-body'),
-  sidebarLeft: document.getElementById('sidebar-left'),
-  sidebarRight: document.getElementById('sidebar-right'),
-  toggleLeft: document.getElementById('toggle-left'),
-  toggleRight: document.getElementById('toggle-right'),
-  resizeLeft: document.getElementById('resize-left'),
-  resizeRight: document.getElementById('resize-right'),
-  chat: document.getElementById('chat'),
-  composer: document.getElementById('composer'),
-  composerFloat: document.getElementById('composer-float'),
-  questionInput: document.getElementById('question-input'),
-  btnAsk: document.getElementById('btn-ask'),
-  btnAttach: document.getElementById('btn-attach'),
-  btnPlus: document.getElementById('btn-plus'),
-  btnMic: document.getElementById('btn-mic'),
-  btnSystemAudio: document.getElementById('btn-system-audio'),
-  btnCamera: document.getElementById('btn-camera'),
-  btnPdf: document.getElementById('btn-pdf'),
-  btnImage: document.getElementById('btn-image'),
-  btnClipboard: document.getElementById('btn-clipboard'),
-  statusPill: document.getElementById('status-pill'),
-  statusText: document.getElementById('status-text'),
-  thinkingBar: document.getElementById('thinking-bar'),
-  waveformViz: document.getElementById('waveform-viz'),
-  meterMic: document.getElementById('meter-mic'),
-  meterSys: document.getElementById('meter-sys'),
-  meterBt: document.getElementById('meter-bt'),
-  meterHs: document.getElementById('meter-hs'),
-  meterScr: document.getElementById('meter-scr'),
-  deviceSelect: document.getElementById('device-select'),
-  latencyBadge: document.getElementById('latency-badge'),
-  tokenBadge: document.getElementById('token-badge'),
-  sessionTimer: document.getElementById('session-timer'),
-  footerSession: document.getElementById('footer-session'),
-  headerModel: document.getElementById('header-model'),
-  footerProvider: document.getElementById('footer-provider'),
-  footerModel: document.getElementById('footer-model'),
-  footerBuild: document.getElementById('footer-build'),
-  transparencySlider: document.getElementById('transparency-slider'),
-  transcriptFeed: document.getElementById('transcript-feed'),
-  insightQuestion: document.getElementById('insight-question'),
-  insightType: document.getElementById('insight-type'),
-  confidenceFill: document.getElementById('confidence-fill'),
-  confidenceText: document.getElementById('confidence-text'),
-  insightKeywords: document.getElementById('insight-keywords'),
-  insightFollowup: document.getElementById('insight-followup'),
-  ctxResumeStatus: document.getElementById('ctx-resume-status'),
-  ctxJdStatus: document.getElementById('ctx-jd-status'),
-  ctxOcrStatus: document.getElementById('ctx-ocr-status'),
-  ctxScreenshotStatus: document.getElementById('ctx-screenshot-status'),
-  fileUpload: document.getElementById('file-upload'),
-  imageUpload: document.getElementById('image-upload'),
-  pdfUpload: document.getElementById('pdf-upload'),
-  docxUpload: document.getElementById('docx-upload'),
-  txtUpload: document.getElementById('txt-upload'),
-  audioUpload: document.getElementById('audio-upload'),
+  appShell:            document.getElementById('app-shell'),
+  responsePanel:       document.getElementById('response-panel'),
+  listenToggle:        document.getElementById('listen-toggle'),
+  micToggle:           document.getElementById('mic-toggle'),
+  contextChips:        document.getElementById('context-chips'),
+  chatMode:            document.getElementById('chat-mode'),
+  btnTogglePanel:      document.getElementById('btn-toggle-panel'),
+  panelToggleIcon:     document.getElementById('panel-toggle-icon'),
+  btnToggleModes:      document.getElementById('btn-toggle-modes'),
+  modesToggleIcon:     document.getElementById('modes-toggle-icon'),
+  btnToggleChat:       document.getElementById('btn-toggle-chat'),
+  chatToggleIcon:      document.getElementById('chat-toggle-icon'),
+  chatSection:         document.getElementById('chat-section'),
+  btnToggleTranscript: document.getElementById('btn-toggle-transcript'),
+  transcriptStrip:     document.getElementById('transcript-strip'),
+  transcriptToggleIcon:document.getElementById('transcript-toggle-icon'),
+  chat:                document.getElementById('chat'),
+  composer:            document.getElementById('composer'),
+  questionInput:       document.getElementById('question-input'),
+  btnAsk:              document.getElementById('btn-ask'),
+  pendingAttachments:  document.getElementById('pending-attachments'),
+  statusPill:          document.getElementById('status-pill'),
+  statusText:          document.getElementById('status-text'),
+  thinkingBar:         document.getElementById('thinking-bar'),
+  latencyBadge:        document.getElementById('latency-badge'),
+  tokenBadge:          document.getElementById('token-badge'),
+  sessionTimer:        document.getElementById('session-timer'),
+  headerModel:         document.getElementById('header-model'),
+  transcriptFeed:      document.getElementById('transcript-feed'),
+  regionSelector:      document.getElementById('region-selector'),
+  regionBox:           document.getElementById('region-box'),
+  regionCancel:        document.getElementById('region-cancel'),
+  fileImage:           document.getElementById('file-image'),
+  filePdf:             document.getElementById('file-pdf'),
+  fileDocx:            document.getElementById('file-docx'),
+  fileTxt:             document.getElementById('file-txt'),
+  fileAudio:           document.getElementById('file-audio'),
 };
 
-const STAR_SECTIONS = [
-  { key: 'situation', label: 'Situation', pattern: /\*\*(?:Situation|S):\*\*\s*([\s\S]*?)(?=\*\*(?:Task|Action|Result|T|A|R):|\n\n|$)/i },
-  { key: 'task', label: 'Task', pattern: /\*\*(?:Task|T):\*\*\s*([\s\S]*?)(?=\*\*(?:Action|Result|Situation|A|R|S):|\n\n|$)/i },
-  { key: 'action', label: 'Action', pattern: /\*\*(?:Action|A):\*\*\s*([\s\S]*?)(?=\*\*(?:Result|Situation|Task|R|S|T):|\n\n|$)/i },
-  { key: 'result', label: 'Result', pattern: /\*\*(?:Result|R):\*\*\s*([\s\S]*?)(?=\*\*(?:Situation|Task|Action|S|T|A):|\n\n|$)/i },
-];
+// ─── State ────────────────────────────────────────────────────────────────────
+let messages          = [];
+let currentAiId       = null;
+let pendingAutoSend   = false;
+let isRecording       = false;
+let isListening       = false;
+let config            = {};
+let sessionStart      = Date.now();
+let totalTokens       = 0;
+let panelExpanded     = false;
+let modesExpanded     = true;
+let chatExpanded      = true;
+let chatMode          = 'interview';
+let openDropdown      = null;
+let showTranscript    = false;
 
-const CODING_SECTIONS = [
-  { key: 'problem', label: 'Problem', pattern: /\*\*(?:Problem):\*\*\s*([\s\S]*?)(?=\*\*(?:Approach|Complexity|Code|Test|Optimization):|\n\n|$)/i },
-  { key: 'approach', label: 'Approach', pattern: /\*\*(?:Approach):\*\*\s*([\s\S]*?)(?=\*\*(?:Problem|Complexity|Code|Test|Optimization):|\n\n|$)/i },
-  { key: 'complexity', label: 'Complexity', pattern: /\*\*(?:Complexity|Time\/Space):\*\*\s*([\s\S]*?)(?=\*\*(?:Problem|Approach|Code|Test|Optimization):|\n\n|$)/i },
-  { key: 'test', label: 'Test Cases', pattern: /\*\*(?:Test Cases?|Tests?):\*\*\s*([\s\S]*?)(?=\*\*(?:Problem|Approach|Complexity|Code|Optimization):|\n\n|$)/i },
-  { key: 'optimization', label: 'Optimization', pattern: /\*\*(?:Optimization|Follow[- ]?up):\*\*\s*([\s\S]*?)(?=\*\*(?:Problem|Approach|Complexity|Code|Test):|\n\n|$)/i },
-];
+// Region screenshot
+let pendingRegionCrop   = null;
+let displayScaleFactor  = 1;
 
-let messages = [];
-let currentAiId = null;
-let currentScreenText = '';
-let isRecording = false;          // Mic recording state
-let isListening = true;
-let isLiveMonitoring = false;
-let liveInterval = null;
-let recognition = null;
-let micMode = 'manual';            // Default: manual click-to-record
-let config = {};
-let sessionStart = Date.now();
-let totalTokens = 0;
-let leftCollapsed = false;
-let rightCollapsed = false;
-let mediaStream = null;
-let audioContext = null;
-let analyser = null;
-let meterRaf = null;
-let openDropdown = null;
+// Pending composer attachments (attach first, then send)
+let pendingImages     = [];          // { name, dataUrl, base64, mimeType }
+let attachmentContext = [];          // { name, content, type } — text context for AI
 
-// ─── System Audio Capture State ──────────────────────────────────────────────
-let isSystemAudioCapturing = false;
-let systemAudioStream = null;
-let systemAudioRecorder = null;
-let systemAudioContext = null;
-let systemAudioAnalyser = null;
-let systemVadTimeout = null;
-let systemAudioChunks = [];
-let isProcessingSystemAudio = false;  // Prevents overlapping STT calls
-let pendingAutoSend = false;           // Queued auto-send while AI is responding
+// System audio state
+let isSystemAudioCapturing  = false;
+let systemAudioStream       = null;
+let systemAudioRecorder     = null;
+let systemAudioContext      = null;
+let systemAudioAnalyser     = null;
+let systemVadTimeout        = null;
+let systemAudioChunks       = [];
+let systemAudioQueue        = [];
+let isProcessingSystemAudio = false;
+let wasSpeechDetectedInChunk = false;
+let chunkStartTime          = Date.now();
 
-// ─── System Audio Config ─────────────────────────────────────────────────────
-const SYSTEM_AUDIO_SILENCE_THRESHOLD = 15;   // Below this dB avg = silence
-const SYSTEM_AUDIO_SILENCE_DURATION = 1500;  // ms of silence before processing chunk
-const SYSTEM_AUDIO_MIN_CHUNK_MS = 800;       // Ignore very short audio bursts
-const SYSTEM_AUDIO_MAX_CHUNK_MS = 30000;     // Force process after 30s even if still speaking
+// User-scroll tracking for smart auto-scroll
+let userScrolledUp = false;
 
-const QUESTION_TYPES = {
-  behavioral: /\b(tell me about|describe a time|situation|experience|conflict|challenge|teamwork|leadership)\b/i,
-  coding: /\b(code|algorithm|function|implement|leetcode|complexity|array|tree|graph|sort|debug)\b/i,
-  system: /\b(design|architecture|scale|distributed|microservice|database|cache|load balancer|system)\b/i,
-  hr: /\b(salary|benefits|culture|why.*company|why.*join|remote|visa|relocate)\b/i,
-  managerial: /\b(manage|lead|delegate|prioritize|stakeholder|roadmap|team size)\b/i,
-  technical: /\b(explain|how does|what is|difference between|compare|protocol|framework)\b/i,
-};
+// System audio config
+const SYS_SILENCE_THRESHOLD = 15;
+const SYS_SILENCE_DURATION  = 1500;
+const SYS_MIN_CHUNK_MS      = 800;
+const SYS_MAX_CHUNK_MS      = 30000;
 
+const PANEL_WIDTH             = 680;
+const PANEL_COLLAPSED_HEIGHT  = 56;
+const PANEL_EXPANDED_HEIGHT   = 560;
+
+const MIC_SILENCE_THRESHOLD = 12;
+const MIC_SILENCE_DURATION  = 1200;
+const MIC_MIN_CHUNK_MS      = 600;
+
+// ─── Init ─────────────────────────────────────────────────────────────────────
 function init() {
-  initTitlebar({ mode: 'overlay' });
   loadConfig();
+  bindWindowControls();
   bindEvents();
   bindIpc();
-  initMicSpeech();
-  initAudioDevices();
-  initSidebars();
-  initTransparency();
   initSessionTimer();
+  initChatModes();
+  collapsePanel();
   setStatus('idle');
 }
 
+async function applyLaunchConfig() {
+  if (config.showTranscript && dom.transcriptStrip) {
+    dom.transcriptStrip.hidden = false;
+  }
+  if (config.autoListen && dom.listenToggle) {
+    dom.listenToggle.checked = true;
+    isListening = true;
+    await startSystemAudioCapture();
+  }
+}
+
+function bindWindowControls() {
+  document.getElementById('tb-minimize')?.addEventListener('click', () => api.minimize());
+  document.getElementById('tb-close')?.addEventListener('click', () => api.hide());
+
+  const slider = document.getElementById('tb-opacity-slider');
+  slider?.addEventListener('input', (e) => {
+    const val = parseInt(e.target.value, 10);
+    const opacity = val / 100;
+    config.overlayOpacity = opacity;
+    api.saveConfig({ overlayOpacity: opacity });
+    api.setOpacity(opacity);
+    updateOpacityTooltip(val);
+  });
+}
+
+// ─── Panel expand/collapse ────────────────────────────────────────────────────
+function expandPanel() {
+  if (panelExpanded) return;
+  panelExpanded = true;
+  dom.responsePanel.hidden = false;
+  dom.panelToggleIcon?.setAttribute('points', '6 15 12 9 18 15');
+  api.resizeOverlay(PANEL_WIDTH, PANEL_EXPANDED_HEIGHT);
+}
+
+function collapsePanel() {
+  panelExpanded = false;
+  dom.responsePanel.hidden = true;
+  dom.panelToggleIcon?.setAttribute('points', '6 9 12 15 18 9');
+  api.resizeOverlay(PANEL_WIDTH, PANEL_COLLAPSED_HEIGHT);
+}
+
+function togglePanel() {
+  if (panelExpanded) collapsePanel();
+  else expandPanel();
+}
+
+function toggleModesSection() {
+  modesExpanded = !modesExpanded;
+  dom.chatMode?.classList.toggle('collapsed', !modesExpanded);
+  dom.modesToggleIcon?.setAttribute('points', modesExpanded ? '6 15 12 9 18 15' : '6 9 12 15 18 9');
+}
+
+function toggleChatSection() {
+  chatExpanded = !chatExpanded;
+  dom.chat?.classList.toggle('collapsed', !chatExpanded);
+  dom.chatToggleIcon?.setAttribute('points', chatExpanded ? '6 15 12 9 18 15' : '6 9 12 15 18 9');
+}
+
+// ─── Chat modes ───────────────────────────────────────────────────────────────
+function initChatModes() {
+  dom.chatMode?.querySelectorAll('.mode-pill').forEach((pill) => {
+    pill.addEventListener('click', () => {
+      chatMode = pill.dataset.mode || 'interview';
+      dom.chatMode.querySelectorAll('.mode-pill').forEach((p) => p.classList.toggle('active', p === pill));
+      api.saveConfig({ chatMode });
+    });
+  });
+}
+
+// ─── Transcript toggle (collapsed by default) ─────────────────────────────────
+function toggleTranscript() {
+  const isHidden = dom.transcriptFeed.hidden;
+  dom.transcriptFeed.hidden = !isHidden;
+  // Rotate icon: down = collapsed, up = expanded
+  dom.transcriptToggleIcon.setAttribute('points', isHidden ? '6 15 12 9 18 15' : '6 9 12 15 18 9');
+}
+
+// ─── Config ───────────────────────────────────────────────────────────────────
 async function loadConfig() {
   config = await api.getConfig();
   const providerId = normalizeProviderId(config.activeProvider || 'google');
   const cat = CATALOG[providerId];
   const saved = config.providers?.[providerId];
 
-  dom.footerProvider.textContent = cat?.label || providerId;
-  dom.headerModel.textContent = saved?.model || '—';
-  dom.footerModel.textContent = saved?.model || '—';
-  dom.footerBuild.textContent = `Build ${config.buildNumber || '1'}`;
+  if (dom.headerModel) {
+    dom.headerModel.textContent = saved?.model ? `${cat?.label || ''} · ${saved.model}` : '';
+  }
 
-  if (config.resumeData) dom.ctxResumeStatus.classList.add('active');
-  if (config.jobDescription) dom.ctxJdStatus.classList.add('active');
+  chatMode = config.chatMode || 'interview';
+  showTranscript = !!config.showTranscript;
+  dom.chatMode?.querySelectorAll('.mode-pill').forEach((p) => {
+    p.classList.toggle('active', p.dataset.mode === chatMode);
+  });
 
-  const savedGlass = config.glassStrength;
-  if (savedGlass != null) {
-    dom.transparencySlider.value = Math.round(savedGlass * 100);
-    applyTransparency(savedGlass);
+  updateContextChips();
+  const currentOpacity = config.overlayOpacity ?? 0.98;
+  const sliderVal = Math.round(currentOpacity * 100);
+  const slider = document.getElementById('tb-opacity-slider');
+  if (slider) {
+    slider.value = sliderVal;
+  }
+  updateOpacityTooltip(sliderVal);
+  if (config.overlayOpacity !== undefined) {
+    api.setOpacity(config.overlayOpacity);
+  }
+
+  // Sync candidate mic toggle status
+  api.getCandidateMicStatus().then((status) => {
+    if (status?.success && dom.micToggle) {
+      dom.micToggle.checked = status.isActive;
+      isRecording = status.isActive;
+      updateMicButtonState(status.isActive);
+      if (isRecording) {
+        setStatus('recording', 'Listening to candidate…');
+      }
+    }
+  }).catch(() => {});
+
+  applyLaunchConfig();
+}
+
+function updateOpacityTooltip(percentage) {
+  const container = document.querySelector('.opacity-slider-container');
+  if (container) {
+    container.setAttribute('title', `Opacity: ${percentage}%`);
   }
 }
 
@@ -164,187 +262,221 @@ function normalizeProviderId(id) {
   return id === 'gemini' ? 'google' : id;
 }
 
-/* ─── Sidebars ─────────────────────────────────────────────────────────────── */
-
-function initSidebars() {
-  dom.toggleLeft?.addEventListener('click', () => toggleSidebar('left'));
-  dom.toggleRight?.addEventListener('click', () => toggleSidebar('right'));
-  setupResize(dom.resizeLeft, 'left');
-  setupResize(dom.resizeRight, 'right');
-
-  document.addEventListener('keydown', (e) => {
-    if (e.target.matches('input, textarea, select')) return;
-    if (e.key === '<' || e.key === ',') { e.preventDefault(); toggleSidebar('left'); }
-    if (e.key === '>' || e.key === '.') { e.preventDefault(); toggleSidebar('right'); }
-  });
+// ─── Context chips ────────────────────────────────────────────────────────────
+function updateContextChips() {
+  if (!dom.contextChips) return;
+  const chips = [
+    { id: 'resume',      label: 'Resume',       active: !!config.resumeData },
+    { id: 'jd',          label: 'Job Desc',     active: !!config.jobDescription },
+    { id: 'audio',       label: 'Audio',        active: isSystemAudioCapturing },
+    { id: 'attachments', label: 'Attachments',  active: attachmentContext.length > 0 || pendingImages.length > 0 },
+    { id: 'history',     label: 'History',      active: messages.length > 0 },
+    { id: 'extra',       label: 'Extra Info',   active: !!(config.extraInfo?.trim()) },
+  ];
+  dom.contextChips.innerHTML = chips.map((c) =>
+    `<span class="context-chip${c.active ? ' active' : ''}" title="${c.label}">${c.label}</span>`
+  ).join('');
 }
 
-function toggleSidebar(side) {
-  if (side === 'left') {
-    leftCollapsed = !leftCollapsed;
-    dom.sidebarLeft?.classList.toggle('collapsed', leftCollapsed);
-    dom.interviewBody?.classList.toggle('left-collapsed', leftCollapsed);
-  } else {
-    rightCollapsed = !rightCollapsed;
-    dom.sidebarRight?.classList.toggle('collapsed', rightCollapsed);
-    dom.interviewBody?.classList.toggle('right-collapsed', rightCollapsed);
-  }
+// ─── Status ───────────────────────────────────────────────────────────────────
+function setStatus(state, text) {
+  if (!dom.statusPill) return;
+  dom.statusPill.className = `status-pill status-pill--${state}`;
+  const labels = { listening: 'Listening', thinking: 'Thinking', answering: 'Answering', paused: 'Paused', idle: 'Ready', recording: 'Recording' };
+  if (dom.statusText) dom.statusText.textContent = text || labels[state] || 'Ready';
+  if (state === 'thinking' || state === 'answering') dom.thinkingBar.hidden = false;
+  else dom.thinkingBar.hidden = true;
 }
 
-function setupResize(handle, side) {
-  if (!handle) return;
-  let startX = 0;
-  let startWidth = 0;
+// ─── Transparency (removed from HUD — kept for future) ───────────────────────
 
-  const onMove = (e) => {
-    const dx = side === 'left' ? e.clientX - startX : startX - e.clientX;
-    const newWidth = Math.max(180, Math.min(400, startWidth + dx));
-    const prop = side === 'left' ? '--sidebar-left-width' : '--sidebar-right-width';
-    document.documentElement.style.setProperty(prop, `${newWidth}px`);
-  };
-
-  const onUp = () => {
-    handle.classList.remove('dragging');
-    document.removeEventListener('mousemove', onMove);
-    document.removeEventListener('mouseup', onUp);
-  };
-
-  handle.addEventListener('mousedown', (e) => {
-    e.preventDefault();
-    startX = e.clientX;
-    const prop = side === 'left' ? '--sidebar-left-width' : '--sidebar-right-width';
-    startWidth = parseInt(getComputedStyle(document.documentElement).getPropertyValue(prop), 10) || 240;
-    handle.classList.add('dragging');
-    document.addEventListener('mousemove', onMove);
-    document.addEventListener('mouseup', onUp);
-  });
-}
-
-/* ─── Transparency ─────────────────────────────────────────────────────────── */
-
-function initTransparency() {
-  dom.transparencySlider?.addEventListener('input', (e) => {
-    const strength = e.target.value / 100;
-    applyTransparency(strength);
-    api.saveConfig({ glassStrength: strength });
-  });
-}
-
-function applyTransparency(strength) {
-  document.documentElement.style.setProperty('--glass-strength', strength);
-}
-
-/* ─── Session Timer ────────────────────────────────────────────────────────── */
-
+// ─── Session timer ────────────────────────────────────────────────────────────
 function initSessionTimer() {
   const tick = () => {
     const elapsed = Math.floor((Date.now() - sessionStart) / 1000);
     const mm = String(Math.floor(elapsed / 60)).padStart(2, '0');
     const ss = String(elapsed % 60).padStart(2, '0');
-    const label = `${mm}:${ss}`;
-    if (dom.sessionTimer) dom.sessionTimer.textContent = label;
-    if (dom.footerSession) dom.footerSession.textContent = `Session ${label}`;
+    if (dom.sessionTimer) dom.sessionTimer.textContent = `${mm}:${ss}`;
   };
   tick();
   setInterval(tick, 1000);
 }
 
-/* ─── Events ───────────────────────────────────────────────────────────────── */
+// ─── Auto-resize textarea ─────────────────────────────────────────────────────
+function autoResize() {
+  dom.questionInput.style.height = 'auto';
+  dom.questionInput.style.height = Math.min(dom.questionInput.scrollHeight, 160) + 'px';
+}
 
+// ─── Smart auto-scroll ────────────────────────────────────────────────────────
+/**
+ * Scroll to bottom only if the user hasn't scrolled up.
+ * Called during streaming. If user scrolled up, we pause auto-scroll
+ * and resume when they scroll back to bottom.
+ */
+function smartScrollToBottom() {
+  const el = dom.chat;
+  if (!el) return;
+  if (!userScrolledUp) {
+    el.scrollTop = el.scrollHeight;
+  }
+}
+
+function initScrollTracking() {
+  dom.chat?.addEventListener('scroll', () => {
+    const el = dom.chat;
+    // Consider "at bottom" if within 60px of bottom
+    const atBottom = el.scrollHeight - el.scrollTop - el.clientHeight < 60;
+    userScrolledUp = !atBottom;
+  });
+}
+
+// ─── Pending attachments UI ───────────────────────────────────────────────────
+function refreshPendingAttachmentsUI() {
+  const hasPending = pendingImages.length > 0 || attachmentContext.filter(a => a._pending).length > 0;
+  dom.pendingAttachments.hidden = !hasPending;
+  if (!hasPending) return;
+
+  const chips = [];
+  pendingImages.forEach((img, idx) => {
+    chips.push(`
+      <div class="attach-chip">
+        <img class="attach-chip__thumb" src="${img.dataUrl}" alt="${escapeHtml(img.name)}">
+        <span class="attach-chip__name">${escapeHtml(img.name)}</span>
+        <button class="attach-chip__remove" data-type="image" data-idx="${idx}" title="Remove">
+          <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>`);
+  });
+  attachmentContext.filter(a => a._pending).forEach((att, idx) => {
+    chips.push(`
+      <div class="attach-chip">
+        <svg class="attach-chip__icon" viewBox="0 0 24 24"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><path d="M14 2v6h6"/></svg>
+        <span class="attach-chip__name">${escapeHtml(att.name)}</span>
+        <button class="attach-chip__remove" data-type="context" data-idx="${idx}" title="Remove">
+          <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
+        </button>
+      </div>`);
+  });
+  dom.pendingAttachments.innerHTML = chips.join('');
+
+  dom.pendingAttachments.querySelectorAll('.attach-chip__remove').forEach(btn => {
+    btn.addEventListener('click', () => {
+      const type = btn.dataset.type;
+      const idx = parseInt(btn.dataset.idx, 10);
+      if (type === 'image') pendingImages.splice(idx, 1);
+      if (type === 'context') {
+        const pending = attachmentContext.filter(a => a._pending);
+        const toRemove = pending[idx];
+        const globalIdx = attachmentContext.indexOf(toRemove);
+        if (globalIdx >= 0) attachmentContext.splice(globalIdx, 1);
+      }
+      refreshPendingAttachmentsUI();
+      updateContextChips();
+    });
+  });
+}
+
+// ─── Bind events ─────────────────────────────────────────────────────────────
 function bindEvents() {
+  // Send
   dom.btnAsk?.addEventListener('click', handleSend);
-  dom.btnAttach?.addEventListener('click', () => dom.fileUpload?.click());
-  dom.btnPdf?.addEventListener('click', () => dom.pdfUpload?.click());
-  dom.btnImage?.addEventListener('click', () => dom.imageUpload?.click());
-
   dom.questionInput?.addEventListener('keydown', (e) => {
-    if (e.key === 'Enter' && !e.shiftKey) {
-      e.preventDefault();
-      handleSend();
-    }
+    if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); handleSend(); }
   });
   dom.questionInput?.addEventListener('input', autoResize);
+
+  // Panel controls
+  dom.btnTogglePanel?.addEventListener('click', togglePanel);
+  dom.btnToggleModes?.addEventListener('click', toggleModesSection);
+  dom.btnToggleChat?.addEventListener('click', toggleChatSection);
+  dom.btnToggleTranscript?.addEventListener('click', toggleTranscript);
+  document.getElementById('btn-export')?.addEventListener('click', exportChat);
+
+  // Listen toggle
+  dom.listenToggle?.addEventListener('change', (e) => {
+    if (e.target.checked) {
+      isListening = true;
+      startSystemAudioCapture();
+    } else {
+      isListening = false;
+      stopSystemAudioCapture();
+      if (!isRecording && !currentAiId) setStatus('idle');
+    }
+  });
+
+  // Candidate Mic toggle
+  dom.micToggle?.addEventListener('change', async (e) => {
+    const result = await api.toggleCandidateMic();
+    if (result?.success) {
+      isRecording = result.isActive;
+      updateMicButtonState(result.isActive);
+      if (isRecording) {
+        setStatus('recording', 'Listening to candidate…');
+      } else {
+        if (!isListening && !currentAiId) setStatus('idle');
+        else if (isListening) setStatus('listening', 'Listening for interviewer…');
+      }
+    } else {
+      dom.micToggle.checked = !e.target.checked;
+    }
+  });
+
+  document.getElementById('btn-analyze')?.addEventListener('click', analyzeScreen);
+  document.getElementById('tb-clear')?.addEventListener('click', clearContext);
+
+  // Unified composer tools
+  document.getElementById('cmp-mic')?.addEventListener('click', toggleCandidateMic);
+
+  bindDropdownTrigger('cmp-attach', 'menu-attach');
+  bindDropdownItem('menu-attach', {
+    'attach-image':     () => dom.fileImage?.click(),
+    'attach-pdf':       () => dom.filePdf?.click(),
+    'attach-docx':      () => dom.fileDocx?.click(),
+    'attach-txt':       () => dom.fileTxt?.click(),
+    'attach-audio':     () => dom.fileAudio?.click(),
+    'attach-clipboard': () => pasteClipboard(),
+    'attach-url':       () => promptAndAttachUrl(),
+  });
+
+  bindDropdownTrigger('cmp-screenshot', 'menu-screenshot');
+  bindDropdownItem('menu-screenshot', {
+    'screenshot-full':   () => captureScreenToComposer('full'),
+    'screenshot-select': () => captureScreenToComposer('select'),
+  });
+
+  // File inputs
+  dom.fileImage?.addEventListener('change',   (e) => { handleFileAttach(e.target.files?.[0], 'image');  e.target.value = ''; });
+  dom.filePdf?.addEventListener('change',     (e) => { handleFileAttach(e.target.files?.[0], 'pdf');    e.target.value = ''; });
+  dom.fileDocx?.addEventListener('change',    (e) => { handleFileAttach(e.target.files?.[0], 'docx');   e.target.value = ''; });
+  dom.fileTxt?.addEventListener('change',     (e) => { handleFileAttach(e.target.files?.[0], 'txt');    e.target.value = ''; });
+  dom.fileAudio?.addEventListener('change',   (e) => { handleFileAttach(e.target.files?.[0], 'audio');  e.target.value = ''; });
 
   dom.composer?.addEventListener('dragover', (e) => { e.preventDefault(); dom.composer.classList.add('drag-over'); });
   dom.composer?.addEventListener('dragleave', () => dom.composer.classList.remove('drag-over'));
   dom.composer?.addEventListener('drop', handleDrop);
 
-  document.getElementById('tb-screenshot')?.addEventListener('click', captureScreen);
-  document.getElementById('tb-ocr')?.addEventListener('click', captureScreen);
-  document.getElementById('tb-screen')?.addEventListener('click', toggleLiveMonitoring);
-  document.getElementById('tb-pause')?.addEventListener('click', toggleListening);
-  document.getElementById('tb-clear')?.addEventListener('click', clearContext);
-  document.getElementById('tb-export')?.addEventListener('click', exportChat);
+  // Region cancel
+  dom.regionCancel?.addEventListener('click', cancelRegionSelect);
 
-  // Mic button: manual toggle record (outgoing speech only)
-  dom.btnMic?.addEventListener('click', () => toggleMicRecording());
-  dom.btnMic?.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
-    toggleDropdown('menu-mic', e.currentTarget);
-  });
-
-  // System audio button: toggle system audio capture
-  dom.btnSystemAudio?.addEventListener('click', () => toggleSystemAudioCapture());
-  dom.btnSystemAudio?.addEventListener('contextmenu', (e) => {
-    e.preventDefault();
-    toggleDropdown('menu-system-audio', e.currentTarget);
-  });
-
-  dom.btnCamera?.addEventListener('click', (e) => toggleDropdown('menu-camera', e.currentTarget));
-  dom.btnPlus?.addEventListener('click', (e) => toggleDropdown('menu-plus', e.currentTarget));
-  dom.btnClipboard?.addEventListener('click', (e) => toggleDropdown('menu-clipboard', e.currentTarget));
-
-  bindDropdown('menu-plus', {
-    'upload-image': () => dom.imageUpload?.click(),
-    'upload-pdf': () => dom.pdfUpload?.click(),
-    'upload-docx': () => dom.docxUpload?.click(),
-    'upload-txt': () => dom.txtUpload?.click(),
-    'upload-screenshot': captureScreen,
-    'upload-clipboard': pasteClipboard,
-    'upload-audio': () => dom.audioUpload?.click(),
-  });
-
-  bindDropdown('menu-mic', {
-    'mic-ptt': () => setMicMode('ptt'),
-    'mic-continuous': () => setMicMode('continuous'),
-    'mic-voice-cmd': () => setMicMode('voice-cmd'),
-    'mic-stt': () => setMicMode('stt'),
-  });
-
-  // System audio dropdown
-  bindDropdown('menu-system-audio', {
-    'system-audio-start': () => startSystemAudioCapture(),
-    'system-audio-stop': () => stopSystemAudioCapture(),
-  });
-
-  bindDropdown('menu-camera', {
-    'cam-webcam': () => captureWebcam(),
-    'cam-region': captureScreen,
-    'cam-window': captureScreen,
-  });
-
-  bindDropdown('menu-clipboard', {
-    'clip-image': () => pasteClipboard('image'),
-    'clip-code': () => pasteClipboard('code'),
-    'clip-screenshot': captureScreen,
-    'clip-question': () => pasteClipboard('question'),
-  });
-
-  dom.fileUpload?.addEventListener('change', (e) => handleFileAttach(e.target.files?.[0], 'file'));
-  dom.imageUpload?.addEventListener('change', (e) => handleFileAttach(e.target.files?.[0], 'image'));
-  dom.pdfUpload?.addEventListener('change', (e) => handleFileAttach(e.target.files?.[0], 'pdf'));
-  dom.docxUpload?.addEventListener('change', (e) => handleFileAttach(e.target.files?.[0], 'docx'));
-  dom.txtUpload?.addEventListener('change', (e) => handleFileAttach(e.target.files?.[0], 'txt'));
-  dom.audioUpload?.addEventListener('change', (e) => handleFileAttach(e.target.files?.[0], 'audio'));
-
-  dom.deviceSelect?.addEventListener('change', switchAudioDevice);
-
+  // Close dropdowns on outside click
   document.addEventListener('click', (e) => {
-    if (!e.target.closest('.composer__tool-wrap')) closeAllDropdowns();
+    if (!e.target.closest('.hud-tool-wrap') && !e.target.closest('.composer-tool-wrap')) closeAllDropdowns();
+  });
+
+  // Initialize scroll tracking for smart auto-scroll
+  initScrollTracking();
+}
+
+// ─── Dropdown helpers ─────────────────────────────────────────────────────────
+function bindDropdownTrigger(btnId, menuId) {
+  document.getElementById(btnId)?.addEventListener('click', (e) => {
+    e.stopPropagation();
+    toggleDropdown(menuId);
   });
 }
 
-function bindDropdown(menuId, actions) {
+function bindDropdownItem(menuId, actions) {
   const menu = document.getElementById(menuId);
   if (!menu) return;
   menu.querySelectorAll('[data-action]').forEach((item) => {
@@ -355,13 +487,10 @@ function bindDropdown(menuId, actions) {
   });
 }
 
-function toggleDropdown(menuId, anchor) {
+function toggleDropdown(menuId) {
   const menu = document.getElementById(menuId);
   if (!menu) return;
-  if (openDropdown === menu) {
-    closeAllDropdowns();
-    return;
-  }
+  if (openDropdown === menu) { closeAllDropdowns(); return; }
   closeAllDropdowns();
   menu.classList.add('open');
   openDropdown = menu;
@@ -372,865 +501,694 @@ function closeAllDropdowns() {
   openDropdown = null;
 }
 
+// ─── IPC bindings ─────────────────────────────────────────────────────────────
 function bindIpc() {
   api.onLlmChunk((chunk) => {
     const msg = messages.find((m) => m.id === currentAiId);
-    if (msg) {
-      msg.content += chunk;
-      totalTokens += Math.ceil(chunk.length / 4);
-      dom.tokenBadge.textContent = `${totalTokens} tok`;
-      
-      // Update only the current AI message instead of re-rendering the whole chat
-      let currentMsgElement = dom.chat.querySelector(`[data-msg-id="${currentAiId}"]`);
-      if (currentMsgElement) {
-        let bubble = currentMsgElement.querySelector('.msg__bubble');
-        
-        // If we don't have a bubble yet (still showing typing indicator), replace the whole message element
-        if (!bubble) {
-          // Re-render just this message to replace the typing indicator with a proper bubble
-          const newMessageHtml = `
-            <div class="msg msg--ai" data-msg-id="${msg.id}">
-              <span class="msg__role">Assistant</span>
-              <div class="msg__bubble">${renderAiContent(msg.content)}</div>
-            </div>`;
-          currentMsgElement.outerHTML = newMessageHtml;
-          currentMsgElement = dom.chat.querySelector(`[data-msg-id="${currentAiId}"]`);
-          bubble = currentMsgElement.querySelector('.msg__bubble');
-        } else {
-          bubble.innerHTML = renderAiContent(msg.content);
-        }
-        
-        if (bubble) {
-          // Re-apply code block enhancements
-          enhanceCodeBlocksForElement(bubble);
-        }
+    if (!msg) return;
+    msg.content += chunk;
+    totalTokens += Math.ceil(chunk.length / 4);
+    if (dom.tokenBadge) dom.tokenBadge.textContent = `${totalTokens} tok`;
+
+    let el = dom.chat.querySelector(`[data-msg-id="${currentAiId}"]`);
+    if (el) {
+      let bubble = el.querySelector('.msg__bubble');
+      if (!bubble) {
+        // Replace typing indicator with actual content
+        el.outerHTML = buildMsgHtml(msg);
+        el = dom.chat.querySelector(`[data-msg-id="${currentAiId}"]`);
+        bubble = el?.querySelector('.msg__bubble');
+      } else {
+        bubble.innerHTML = renderAiContent(msg.content);
       }
-      
-      // Keep scroll at bottom
-      dom.chat.scrollTop = dom.chat.scrollHeight;
+      if (bubble) enhanceCodeBlocksForElement(bubble);
     }
+    smartScrollToBottom();
   });
 
   api.onLlmDone(() => {
     currentAiId = null;
-    dom.btnAsk.disabled = false;
+    if (dom.btnAsk) dom.btnAsk.disabled = false;
     dom.thinkingBar.hidden = true;
 
-    // If system audio is capturing, go back to listening state
     if (isSystemAudioCapturing) {
-      setStatus('listening', 'System audio active');
-      // If there's a pending auto-send from system audio transcription that arrived while AI was busy, trigger it now!
+      setStatus('listening', 'Listening…');
       if (pendingAutoSend) {
         pendingAutoSend = false;
-        handleSend();
+        const q = dom.questionInput.value.trim();
+        if (q) processInterviewerQuestion(q);
       }
     } else {
       setStatus('idle');
     }
+    // After done, ensure we scroll to bottom once
+    userScrolledUp = false;
+    smartScrollToBottom();
   });
 
   api.onLlmError((err) => {
     const msg = messages.find((m) => m.id === currentAiId);
     if (msg) msg.content = `**Error:** ${err}`;
     currentAiId = null;
-    dom.btnAsk.disabled = false;
+    if (dom.btnAsk) dom.btnAsk.disabled = false;
     dom.thinkingBar.hidden = true;
-    if (isSystemAudioCapturing) {
-      setStatus('listening', 'System audio active');
-    } else {
-      setStatus('idle');
-    }
+    setStatus('idle');
     renderMessages();
   });
 
-  api.onOcrResult((text) => {
-    currentScreenText = text;
-    dom.ctxOcrStatus?.classList.add('active');
-    updateInsights(dom.questionInput.value || text.slice(0, 200));
+  api.onScreenshotResult(async (base64) => {
+    try {
+      if (pendingRegionCrop) {
+        const cropped = await cropScreenshotBase64(base64, pendingRegionCrop, displayScaleFactor);
+        addScreenshotToPending(cropped.base64, 'Region Screenshot', cropped.dataUrl);
+        pendingRegionCrop = null;
+        api.exitRegionCapture();
+      } else {
+        addScreenshotToPending(base64, 'Screenshot');
+      }
+    } catch (err) {
+      console.error('[Screenshot]', err);
+      addScreenshotToPending(base64, 'Screenshot');
+    }
+    setStatus('idle');
+    dom.questionInput?.focus();
   });
 
-  // System audio transcription result — auto-send to AI
   api.onTranscription((text) => {
-    if (!text?.trim()) return;
-    console.log('[SystemAudio] Transcription received:', text.slice(0, 100));
-    addTranscriptLine(text, 'interviewer');
-    updateInsights(text);
+    if (!text?.trim() || !isListening) return;
+    processInterviewerQuestion(text);
+  });
 
-    // If AI is currently responding, queue the transcription
-    if (currentAiId) {
-      pendingAutoSend = true;
-      // Append to existing question input so context isn't lost
-      const existing = dom.questionInput.value.trim();
-      dom.questionInput.value = existing ? `${existing}\n${text}` : text;
-      autoResize();
-      return;
-    }
-
-    // Auto-send to AI
+  api.onCandidateTranscription(async (text) => {
+    if (!text?.trim() || !isRecording) return;
+    expandPanel();
+    addTranscriptLine(text, 'candidate');
     dom.questionInput.value = text;
     autoResize();
-    handleSend();
+    await handleSend();
   });
 
   api.onTriggerAsk(() => handleSend());
   api.onStatus((msg) => setStatus('thinking', msg));
 }
 
-/* ─── Mic Speech Recognition (Outgoing only) ──────────────────────────────── */
-
-function initMicSpeech() {
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  if (!SR) return;
-
-  recognition = new SR();
-  recognition.continuous = true;
-  recognition.interimResults = true;
-  recognition.lang = 'en-US';
-
-  let micTranscript = '';
-
-  recognition.onstart = () => {
-    micTranscript = '';
-  };
-
-  recognition.onresult = (event) => {
-    let interimTranscript = '';
-    let finalTranscript = '';
-
-    for (let i = event.resultIndex; i < event.results.length; i++) {
-      const transcript = event.results[i][0].transcript;
-      if (event.results[i].isFinal) {
-        finalTranscript += transcript;
-      } else {
-        interimTranscript += transcript;
-      }
-    }
-
-    const fullTranscript = (micTranscript + finalTranscript + interimTranscript).trim();
-    dom.questionInput.value = fullTranscript;
-    autoResize();
-
-    if (finalTranscript) {
-      micTranscript += finalTranscript;
-      addTranscriptLine(finalTranscript.trim(), 'candidate');
-      updateInsights(fullTranscript);
-    }
-  };
-
-  recognition.onend = () => {
-    if (isRecording) {
-      // Mic was stopped — auto-send the transcript
-      isRecording = false;
-      dom.btnMic?.classList.remove('recording');
-      dom.waveformViz?.classList.remove('active');
-      setMeter(dom.meterMic, 0);
-
-      // Auto-send if we have text
-      if (dom.questionInput.value.trim()) {
-        handleSend();
-      }
-    }
-  };
-
-  recognition.onerror = (e) => {
-    console.warn('[Mic] Recognition error:', e.error);
-    if (e.error !== 'aborted') {
-      isRecording = false;
-      dom.btnMic?.classList.remove('recording');
-      dom.waveformViz?.classList.remove('active');
-    }
-  };
-}
-
+// ─── Screenshot: attach to composer, no OCR ──────────────────────────────────
 /**
- * Toggle mic recording — manual click-to-record for outgoing speech.
- * Click 1: start recording. Click 2: stop → auto-send to AI.
+ * Capture screen → attach to composer as a pending image.
+ * User reviews + sends manually. No OCR, send directly to AI vision.
+ * @param {'full'|'select'} mode
  */
-function toggleMicRecording() {
-  if (!recognition) {
-    alert('Speech recognition unavailable in this environment.');
+async function captureScreenToComposer(mode = 'full') {
+  if (mode === 'select') {
+    await startRegionSelect();
     return;
   }
-
-  if (isRecording) {
-    // Stop recording — onend handler will auto-send
-    recognition.stop();
-    setStatus('thinking', 'Processing speech...');
-  } else {
-    // Start recording
-    isRecording = true;
-    dom.btnMic?.classList.add('recording');
-    dom.waveformViz?.classList.add('active');
-    dom.questionInput.value = '';
-    autoResize();
-    setStatus('listening', 'Recording...');
-
-    // Start mic audio analysis for meters
-    switchAudioDevice();
-
-    try { recognition.start(); } catch { /* already started */ }
-  }
-}
-
-async function initAudioDevices() {
+  setStatus('thinking', 'Capturing screen…');
+  expandPanel();
   try {
-    await navigator.mediaDevices.getUserMedia({ audio: true });
-    await refreshDeviceList();
-    navigator.mediaDevices.addEventListener('devicechange', refreshDeviceList);
-  } catch { /* permissions not granted */ }
-}
-
-async function refreshDeviceList() {
-  try {
-    const devices = await navigator.mediaDevices.enumerateDevices();
-    const inputs = devices.filter((d) => d.kind === 'audioinput');
-    const current = dom.deviceSelect?.value;
-    dom.deviceSelect.innerHTML = inputs.map((d, i) =>
-      `<option value="${d.deviceId}">${escapeHtml(d.label || `Mic ${i + 1}`)}</option>`
-    ).join('');
-    if (current && inputs.some((d) => d.deviceId === current)) {
-      dom.deviceSelect.value = current;
-    }
-  } catch { /* ignore */ }
-}
-
-async function switchAudioDevice() {
-  const deviceId = dom.deviceSelect?.value;
-  if (!deviceId) return;
-  stopAudioAnalysis();
-  try {
-    mediaStream = await navigator.mediaDevices.getUserMedia({
-      audio: { deviceId: { exact: deviceId } },
-    });
-    startAudioAnalysis(mediaStream);
-  } catch {
-    try {
-      mediaStream = await navigator.mediaDevices.getUserMedia({ audio: true });
-      startAudioAnalysis(mediaStream);
-    } catch { /* fallback failed */ }
+    await api.captureScreen();
+  } catch (err) {
+    setStatus('idle');
+    console.error('[Screenshot]', err);
   }
 }
 
-function startAudioAnalysis(stream) {
-  if (!stream) return;
-  audioContext = new (window.AudioContext || window.webkitAudioContext)();
-  analyser = audioContext.createAnalyser();
-  analyser.fftSize = 256;
-  const source = audioContext.createMediaStreamSource(stream);
-  source.connect(analyser);
-  mediaStream = stream;
-  runMeterLoop();
+function addScreenshotToPending(base64, name = 'Screenshot', dataUrlOverride) {
+  const dataUrl = dataUrlOverride || `data:image/png;base64,${base64}`;
+  pendingImages.push({ name, dataUrl, base64, mimeType: 'image/png' });
+  refreshPendingAttachmentsUI();
+  updateContextChips();
+  expandPanel();
 }
 
-function stopAudioAnalysis() {
-  if (meterRaf) cancelAnimationFrame(meterRaf);
-  meterRaf = null;
-  if (mediaStream) {
-    mediaStream.getTracks().forEach((t) => t.stop());
-    mediaStream = null;
-  }
-  if (audioContext) {
-    audioContext.close().catch(() => {});
-    audioContext = null;
-  }
-  analyser = null;
-}
-
-function runMeterLoop() {
-  if (!analyser) return;
-  const data = new Uint8Array(analyser.frequencyBinCount);
-
-  const tick = () => {
-    if (!analyser) return;
-    analyser.getByteFrequencyData(data);
-    const avg = data.reduce((a, b) => a + b, 0) / data.length;
-    const level = Math.min(100, (avg / 128) * 100);
-
-    if (isRecording || isSystemAudioCapturing) {
-      setMeter(dom.meterMic, isRecording ? level : 0);
-      setMeter(dom.meterSys, isSystemAudioCapturing ? level * 0.8 + Math.random() * 8 : 0);
-      setMeter(dom.meterBt, level * 0.25 + Math.random() * 5);
-      setMeter(dom.meterHs, level * 0.6);
-      setMeter(dom.meterScr, level * 0.15 + Math.random() * 4);
-      updateWaveform(data);
-      dom.waveformViz?.classList.add('active');
-    }
-
-    meterRaf = requestAnimationFrame(tick);
-  };
-  tick();
-}
-
-function setMeter(el, pct) {
-  if (el) el.style.width = `${Math.max(0, Math.min(100, pct))}%`;
-}
-
-function updateWaveform(data) {
-  const bars = dom.waveformViz?.querySelectorAll('.waveform-viz__bar');
-  if (!bars?.length) return;
-  const step = Math.floor(data.length / bars.length);
-  bars.forEach((bar, i) => {
-    const val = data[i * step] / 255;
-    bar.style.transform = `scaleY(${0.3 + val * 2.2})`;
+function cropScreenshotBase64(base64, region, scaleFactor) {
+  return new Promise((resolve, reject) => {
+    const img = new Image();
+    img.onload = () => {
+      const canvas = document.createElement('canvas');
+      const sx = Math.max(0, Math.round(region.x * scaleFactor));
+      const sy = Math.max(0, Math.round(region.y * scaleFactor));
+      const sw = Math.max(1, Math.round(region.w * scaleFactor));
+      const sh = Math.max(1, Math.round(region.h * scaleFactor));
+      canvas.width = sw;
+      canvas.height = sh;
+      const ctx = canvas.getContext('2d');
+      ctx.drawImage(img, sx, sy, sw, sh, 0, 0, sw, sh);
+      const dataUrl = canvas.toDataURL('image/png');
+      resolve({ base64: dataUrl.split(',')[1], dataUrl });
+    };
+    img.onerror = reject;
+    img.src = `data:image/png;base64,${base64}`;
   });
 }
 
-function setMicMode(mode) {
-  micMode = mode;
-  // Voice command mode: continuous mic listening for commands
-  if (mode === 'voice-cmd') {
-    startVoiceCommandMode();
+// ─── Region selector ─────────────────────────────────────────────────────────
+let regionStartX = 0, regionStartY = 0, regionDragging = false;
+
+async function startRegionSelect() {
+  try {
+    const display = await api.getPrimaryDisplay();
+    displayScaleFactor = display.scaleFactor || 1;
+    await api.enterRegionCapture(display.bounds);
+    dom.regionSelector.hidden = false;
+    document.addEventListener('mousedown', onRegionMouseDown);
+  } catch (err) {
+    console.error('[RegionSelect]', err);
+  }
+}
+
+function cancelRegionSelect() {
+  dom.regionSelector.hidden = true;
+  dom.regionBox.style.cssText = '';
+  document.removeEventListener('mousedown', onRegionMouseDown);
+  document.removeEventListener('mousemove', onRegionMouseMove);
+  document.removeEventListener('mouseup', onRegionMouseUp);
+  regionDragging = false;
+  pendingRegionCrop = null;
+  api.exitRegionCapture();
+}
+
+function onRegionMouseDown(e) {
+  if (e.target === dom.regionCancel) return;
+  regionDragging = true;
+  regionStartX = e.clientX;
+  regionStartY = e.clientY;
+  dom.regionBox.style.cssText = `left:${regionStartX}px;top:${regionStartY}px;width:0;height:0;display:block`;
+  document.addEventListener('mousemove', onRegionMouseMove);
+  document.addEventListener('mouseup', onRegionMouseUp);
+}
+
+function onRegionMouseMove(e) {
+  if (!regionDragging) return;
+  const x = Math.min(e.clientX, regionStartX);
+  const y = Math.min(e.clientY, regionStartY);
+  const w = Math.abs(e.clientX - regionStartX);
+  const h = Math.abs(e.clientY - regionStartY);
+  dom.regionBox.style.cssText = `left:${x}px;top:${y}px;width:${w}px;height:${h}px;display:block`;
+}
+
+async function onRegionMouseUp(e) {
+  if (!regionDragging) return;
+  regionDragging = false;
+  document.removeEventListener('mousemove', onRegionMouseMove);
+  document.removeEventListener('mouseup', onRegionMouseUp);
+
+  const x = Math.min(e.clientX, regionStartX);
+  const y = Math.min(e.clientY, regionStartY);
+  const w = Math.abs(e.clientX - regionStartX);
+  const h = Math.abs(e.clientY - regionStartY);
+  dom.regionSelector.hidden = true;
+  dom.regionBox.style.cssText = '';
+
+  if (w < 20 || h < 20) {
+    cancelRegionSelect();
     return;
   }
-  dom.btnMic?.classList.toggle('active', mode === 'continuous' || mode === 'stt');
-}
 
-/* ─── Voice Command Mode ───────────────────────────────────────────────────── */
-
-function startVoiceCommandMode() {
-  if (!recognition) return;
-  const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
-  const vcRecog = new SR();
-  vcRecog.continuous = true;
-  vcRecog.interimResults = false;
-  vcRecog.lang = 'en-US';
-
-  vcRecog.onresult = (event) => {
-    const cmd = event.results[event.results.length - 1][0].transcript.toLowerCase().trim();
-    console.log('[VoiceCmd]', cmd);
-
-    if (cmd.includes('send') || cmd.includes('submit')) {
-      handleSend();
-    } else if (cmd.includes('capture') || cmd.includes('screenshot')) {
-      captureScreen();
-    } else if (cmd.includes('clear')) {
-      clearContext();
-    } else if (cmd.includes('stop') || cmd.includes('exit')) {
-      vcRecog.stop();
-      setMicMode('manual');
-    } else if (cmd.includes('start system') || cmd.includes('listen')) {
-      startSystemAudioCapture();
-    } else if (cmd.includes('stop system') || cmd.includes('stop listening')) {
-      stopSystemAudioCapture();
-    }
-  };
-
-  vcRecog.onend = () => {
-    if (micMode === 'voice-cmd') {
-      try { vcRecog.start(); } catch { /* */ }
-    }
-  };
-
-  try { vcRecog.start(); } catch { /* */ }
-}
-
-/* ─── System Audio Capture (Incoming sound → STT → Auto-reply) ─────────────── */
-
-/**
- * Toggle system audio capture on/off.
- */
-function toggleSystemAudioCapture() {
-  if (isSystemAudioCapturing) {
-    stopSystemAudioCapture();
-  } else {
-    startSystemAudioCapture();
+  pendingRegionCrop = { x, y, w, h };
+  setStatus('thinking', 'Capturing region…');
+  expandPanel();
+  try {
+    await api.captureScreen();
+  } catch (err) {
+    setStatus('idle');
+    cancelRegionSelect();
   }
 }
 
-// ─── System Audio Capture State Extensions ───────────────────────────────────
-let wasSpeechDetectedInChunk = false;
-let chunkStartTime = Date.now();
-let systemAudioQueue = [];
+// ─── Screen analyze (capture + immediately send to AI) ───────────────────────
+async function analyzeScreen() {
+  expandPanel();
+  setStatus('thinking', 'Capturing screen…');
+  try {
+    await api.captureScreen();
+    setTimeout(() => {
+      if (!dom.questionInput.value.trim()) {
+        dom.questionInput.value = 'Analyze the attached screenshot and help me answer any interview question shown.';
+      }
+      autoResize();
+      dom.questionInput.focus();
+      setStatus('idle');
+    }, 200);
+  } catch (err) {
+    setStatus('idle');
+    console.error('[AnalyzeScreen]', err);
+  }
+}
 
-/**
- * Start capturing system/desktop audio using Electron's desktopCapturer.
- * This captures ALL system sounds (Google Meet, YouTube, etc.) — NOT the mic.
- * Audio is recorded in chunks using VAD (voice activity detection) and
- * sent to the main process for STT transcription, then auto-sent to AI.
- */
+// ─── Candidate mic ──────────────────────────────────────────────────────────
+function updateMicButtonState(recording) {
+  const btn = document.getElementById('cmp-mic');
+  if (!btn) return;
+  btn.classList.toggle('recording', recording);
+  btn.title = recording ? 'Stop recording' : 'Record voice (STT)';
+}
+
+async function toggleCandidateMic() {
+  if (dom.micToggle) {
+    dom.micToggle.checked = !dom.micToggle.checked;
+    dom.micToggle.dispatchEvent(new Event('change'));
+  }
+}
+
+// ─── System audio capture ─────────────────────────────────────────────────────
 async function startSystemAudioCapture() {
   if (isSystemAudioCapturing) return;
-
   try {
-    // Get screen sources for system audio capture
     const sources = await api.getScreenSources();
-    if (!sources?.length) {
-      alert('No screen sources available for system audio capture.');
-      return;
-    }
+    if (!sources?.length) { alert('No screen sources available.'); return; }
 
-    // Use the entire screen source for system audio
-    const screenSource = sources.find(s => s.name === 'Entire Screen' || s.name === 'Entire screen') || sources[0];
+    const screenSource = sources.find(s => /entire screen|screen 1/i.test(s.name)) || sources[0];
 
-    // Request system audio via desktopCapturer constraints
     systemAudioStream = await navigator.mediaDevices.getUserMedia({
-      audio: {
-        mandatory: {
-          chromeMediaSource: 'desktop',
-          chromeMediaSourceId: screenSource.id,
-        },
-      },
-      video: {
-        mandatory: {
-          chromeMediaSource: 'desktop',
-          chromeMediaSourceId: screenSource.id,
-          maxWidth: 1,
-          maxHeight: 1,
-          maxFrameRate: 1,
-        },
-      },
+      audio: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: screenSource.id } },
+      video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: screenSource.id, maxWidth: 1, maxHeight: 1, maxFrameRate: 1 } },
     });
-
-    // Stop the video track — we only need audio
     systemAudioStream.getVideoTracks().forEach(t => t.stop());
 
-    // Verify we have audio tracks
     const audioTracks = systemAudioStream.getAudioTracks();
-    if (!audioTracks.length) {
-      throw new Error('No audio tracks available from system audio capture.');
-    }
+    if (!audioTracks.length) throw new Error('No audio tracks from desktop capture.');
 
-    // Create audio-only stream
     const audioOnlyStream = new MediaStream(audioTracks);
-
-    // Set up AudioContext for VAD (voice activity detection)
     systemAudioContext = new (window.AudioContext || window.webkitAudioContext)();
     systemAudioAnalyser = systemAudioContext.createAnalyser();
     systemAudioAnalyser.fftSize = 512;
-    const source = systemAudioContext.createMediaStreamSource(audioOnlyStream);
-    source.connect(systemAudioAnalyser);
+    systemAudioContext.createMediaStreamSource(audioOnlyStream).connect(systemAudioAnalyser);
 
-    // Start MediaRecorder for capturing audio chunks
-    const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus')
-      ? 'audio/webm;codecs=opus'
-      : 'audio/webm';
-
-    systemAudioRecorder = new MediaRecorder(audioOnlyStream, {
-      mimeType,
-      audioBitsPerSecond: 64000,
-    });
+    const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
+    systemAudioRecorder = new MediaRecorder(audioOnlyStream, { mimeType, audioBitsPerSecond: 64000 });
 
     systemAudioChunks = [];
     chunkStartTime = Date.now();
     wasSpeechDetectedInChunk = false;
 
-    systemAudioRecorder.ondataavailable = (e) => {
-      if (e.data.size > 0) {
-        systemAudioChunks.push(e.data);
-      }
-    };
+    systemAudioRecorder.ondataavailable = (e) => { if (e.data.size > 0) systemAudioChunks.push(e.data); };
 
     systemAudioRecorder.onstop = async () => {
-      // Process the recorded chunks only if speech was actually detected
       if (systemAudioChunks.length > 0 && wasSpeechDetectedInChunk) {
         const blob = new Blob(systemAudioChunks, { type: mimeType });
         systemAudioChunks = [];
         queueSystemAudioChunk(blob, mimeType);
-      } else {
-        systemAudioChunks = [];
-      }
+      } else { systemAudioChunks = []; }
 
-      // Restart recording if still capturing
       if (isSystemAudioCapturing && systemAudioRecorder && systemAudioStream?.active) {
-        try {
-          systemAudioRecorder.start();
-          chunkStartTime = Date.now();
-          wasSpeechDetectedInChunk = false;
-        } catch { /* stream ended */ }
+        try { systemAudioRecorder.start(); chunkStartTime = Date.now(); wasSpeechDetectedInChunk = false; } catch { }
       }
     };
 
-    // Start recording
     systemAudioRecorder.start();
-    chunkStartTime = Date.now();
-    wasSpeechDetectedInChunk = false;
     isSystemAudioCapturing = true;
-
-    // Update UI
-    dom.btnSystemAudio?.classList.add('recording');
-    dom.waveformViz?.classList.add('active');
-    setStatus('listening', 'System audio active — listening for interviewer...');
-
-    // Start VAD loop: monitors audio levels and triggers chunk processing
+    dom.listenToggle && (dom.listenToggle.checked = true);
+    setStatus('listening', 'Listening for interviewer…');
     startSystemAudioVAD();
 
-    // Start meter visualization for system audio
-    startSystemAudioMeterLoop();
-
-    console.log('[SystemAudio] Capture started successfully');
-
   } catch (err) {
-    console.error('[SystemAudio] Failed to start capture:', err);
-    alert(`Failed to capture system audio: ${err.message}\n\nMake sure your system allows audio capture.`);
+    console.error('[SystemAudio] Start failed:', err);
+    alert(`Failed to capture system audio: ${err.message}`);
     stopSystemAudioCapture();
   }
 }
 
-/**
- * Stop system audio capture and clean up resources.
- */
 function stopSystemAudioCapture() {
   isSystemAudioCapturing = false;
   pendingAutoSend = false;
   systemAudioQueue = [];
 
-  if (systemVadTimeout) {
-    clearTimeout(systemVadTimeout);
-    systemVadTimeout = null;
-  }
+  clearTimeout(systemVadTimeout);
+  systemVadTimeout = null;
 
-  if (systemAudioRecorder && systemAudioRecorder.state !== 'inactive') {
-    try { systemAudioRecorder.stop(); } catch { /* */ }
-  }
+  if (systemAudioRecorder?.state !== 'inactive') { try { systemAudioRecorder.stop(); } catch { } }
   systemAudioRecorder = null;
 
-  if (systemAudioStream) {
-    systemAudioStream.getTracks().forEach(t => t.stop());
-    systemAudioStream = null;
-  }
+  systemAudioStream?.getTracks().forEach(t => t.stop());
+  systemAudioStream = null;
 
-  if (systemAudioContext) {
-    systemAudioContext.close().catch(() => {});
-    systemAudioContext = null;
-  }
+  systemAudioContext?.close().catch(() => {});
+  systemAudioContext = null;
   systemAudioAnalyser = null;
   systemAudioChunks = [];
   isProcessingSystemAudio = false;
 
-  dom.btnSystemAudio?.classList.remove('recording');
-  setMeter(dom.meterSys, 0);
+  dom.listenToggle && (dom.listenToggle.checked = false);
   setStatus('idle');
-
-  console.log('[SystemAudio] Capture stopped');
 }
 
-/**
- * VAD (Voice Activity Detection) loop for system audio.
- * Monitors audio levels and triggers chunk processing when speech is detected
- * followed by silence.
- */
 function startSystemAudioVAD() {
   if (!systemAudioAnalyser || !isSystemAudioCapturing) return;
-
   const data = new Uint8Array(systemAudioAnalyser.frequencyBinCount);
-  let isSpeaking = false;
-  let speechStartTime = 0;
-  let silenceStartTime = 0;
-
-  const vadTick = () => {
-    if (!isSystemAudioCapturing || !systemAudioAnalyser) return;
-
-    systemAudioAnalyser.getByteFrequencyData(data);
-    const avg = data.reduce((a, b) => a + b, 0) / data.length;
-
-    // Update system audio meter
-    setMeter(dom.meterSys, Math.min(100, (avg / 128) * 100));
-
-    if (avg > SYSTEM_AUDIO_SILENCE_THRESHOLD) {
-      // Sound detected
-      silenceStartTime = 0; // Reset silence timer when active speech/sound is heard
-      wasSpeechDetectedInChunk = true;
-      if (!isSpeaking) {
-        isSpeaking = true;
-        speechStartTime = Date.now();
-      }
-    } else if (isSpeaking) {
-      // Silence after speech
-      if (!silenceStartTime) {
-        silenceStartTime = Date.now();
-      }
-
-      const silenceDuration = Date.now() - silenceStartTime;
-      const speechDuration = Date.now() - speechStartTime;
-
-      // Process chunk after sustained silence following speech
-      if (silenceDuration >= SYSTEM_AUDIO_SILENCE_DURATION && 
-          speechDuration >= SYSTEM_AUDIO_MIN_CHUNK_MS) {
-        isSpeaking = false;
-        silenceStartTime = 0;
-
-        // Stop recorder to trigger ondataavailable + onstop
-        if (systemAudioRecorder && systemAudioRecorder.state === 'recording') {
-          systemAudioRecorder.stop();
-        }
-      }
-    } else {
-      // Not speaking and no speech detected yet in current chunk
-      const chunkDuration = Date.now() - chunkStartTime;
-      if (chunkDuration > 6000) {
-        // 6 seconds of pure silence, restart recorder to discard silent buffer
-        chunkStartTime = Date.now();
-        wasSpeechDetectedInChunk = false;
-        if (systemAudioRecorder && systemAudioRecorder.state === 'recording') {
-          systemAudioRecorder.stop();
-        }
-      }
-    }
-
-    // Force process after max chunk duration
-    if (isSpeaking && (Date.now() - speechStartTime) >= SYSTEM_AUDIO_MAX_CHUNK_MS) {
-      isSpeaking = false;
-      silenceStartTime = 0;
-      if (systemAudioRecorder && systemAudioRecorder.state === 'recording') {
-        systemAudioRecorder.stop();
-      }
-    }
-
-    if (isSystemAudioCapturing) {
-      systemVadTimeout = setTimeout(vadTick, 100); // Check every 100ms
-    }
-  };
-
-  vadTick();
-}
-
-/**
- * Start a visualization meter loop specifically for system audio.
- */
-function startSystemAudioMeterLoop() {
-  if (!systemAudioAnalyser) return;
-  const data = new Uint8Array(systemAudioAnalyser.frequencyBinCount);
+  let isSpeaking = false, speechStart = 0, silenceStart = 0;
 
   const tick = () => {
     if (!isSystemAudioCapturing || !systemAudioAnalyser) return;
     systemAudioAnalyser.getByteFrequencyData(data);
-    updateWaveform(data);
-    requestAnimationFrame(tick);
+    const avg = data.reduce((a, b) => a + b, 0) / data.length;
+
+    if (avg > SYS_SILENCE_THRESHOLD) {
+      silenceStart = 0;
+      wasSpeechDetectedInChunk = true;
+      if (!isSpeaking) { isSpeaking = true; speechStart = Date.now(); }
+    } else if (isSpeaking) {
+      if (!silenceStart) silenceStart = Date.now();
+      const silenceDur = Date.now() - silenceStart;
+      const speechDur  = Date.now() - speechStart;
+      if (silenceDur >= SYS_SILENCE_DURATION && speechDur >= SYS_MIN_CHUNK_MS) {
+        isSpeaking = false; silenceStart = 0;
+        if (systemAudioRecorder?.state === 'recording') systemAudioRecorder.stop();
+      }
+    } else {
+      if (Date.now() - chunkStartTime > 6000) {
+        chunkStartTime = Date.now(); wasSpeechDetectedInChunk = false;
+        if (systemAudioRecorder?.state === 'recording') systemAudioRecorder.stop();
+      }
+    }
+
+    if (isSpeaking && (Date.now() - speechStart) >= SYS_MAX_CHUNK_MS) {
+      isSpeaking = false; silenceStart = 0;
+      if (systemAudioRecorder?.state === 'recording') systemAudioRecorder.stop();
+    }
+
+    if (isSystemAudioCapturing) systemVadTimeout = setTimeout(tick, 100);
   };
   tick();
 }
 
-/**
- * Decode and resample an audio ArrayBuffer to 16kHz mono Float32 PCM.
- */
-async function resampleAudioTo16kHz(arrayBuffer) {
-  const tempCtx = new (window.AudioContext || window.webkitAudioContext)();
-  const decodedBuffer = await tempCtx.decodeAudioData(arrayBuffer);
-  
-  const targetSampleRate = 16000;
-  const offlineCtx = new OfflineAudioContext(
-    1,
-    Math.ceil(decodedBuffer.duration * targetSampleRate),
-    targetSampleRate
-  );
-  
-  const source = offlineCtx.createBufferSource();
-  source.buffer = decodedBuffer;
-  source.connect(offlineCtx.destination);
-  source.start();
-  
-  const resampledBuffer = await offlineCtx.startRendering();
-  
-  // Close the temp context to release resources
-  tempCtx.close().catch(() => {});
-  
-  return resampledBuffer.getChannelData(0);
-}
-
-/**
- * Queue system audio chunks for processing sequentially.
- */
 function queueSystemAudioChunk(blob, mimeType) {
-  if (!isListening) return; // Skip if assistant is paused
-  if (blob.size < 1000) return;
+  if (!isListening || blob.size < 1000) return;
   systemAudioQueue.push({ blob, mimeType });
   processSystemAudioQueue();
 }
 
-/**
- * Process a queued system audio chunk.
- */
 async function processSystemAudioQueue() {
   if (isProcessingSystemAudio || systemAudioQueue.length === 0) return;
   isProcessingSystemAudio = true;
-  
   const { blob } = systemAudioQueue.shift();
-  setStatus('thinking', 'Transcribing system audio...');
-
+  setStatus('thinking', 'Transcribing…');
   try {
     const arrayBuffer = await blob.arrayBuffer();
     const Float32PCM = await resampleAudioTo16kHz(arrayBuffer);
-
-    // Send as ArrayBuffer for correct IPC serialization
-    const result = await api.transcribeAudio(Float32PCM.buffer, 'audio/pcm-f32');
-
-    if (!result.success) {
-      console.warn('[SystemAudio] Transcription failed:', result.error);
-    }
+    await api.transcribeAudio(Float32PCM.buffer, 'audio/pcm-f32', { autoReply: true });
   } catch (err) {
-    console.error('[SystemAudio] Processing error:', err);
+    console.error('[SystemAudio] Queue processing error:', err);
   } finally {
     isProcessingSystemAudio = false;
-    if (isSystemAudioCapturing && !currentAiId) {
-      setStatus('listening', 'System audio active');
-    }
-    processSystemAudioQueue(); // Process next chunk in queue
+    if (isSystemAudioCapturing && !currentAiId) setStatus('listening', 'Listening…');
+    processSystemAudioQueue();
   }
 }
 
-async function captureWebcam() {
-  try {
-    const stream = await navigator.mediaDevices.getUserMedia({ video: true });
-    const track = stream.getVideoTracks()[0];
-    const img = document.createElement('canvas');
-    const video = document.createElement('video');
-    video.srcObject = stream;
-    await video.play();
-    img.width = video.videoWidth;
-    img.height = video.videoHeight;
-    img.getContext('2d').drawImage(video, 0, 0);
-    track.stop();
-    messages.push({
-      id: Date.now(),
-      role: 'user',
-      content: `![Webcam capture](${img.toDataURL('image/jpeg', 0.8)})`,
-      isMarkdown: true,
-    });
-    renderMessages();
-  } catch {
-    alert('Camera access denied or unavailable.');
-  }
+async function resampleAudioTo16kHz(arrayBuffer) {
+  const tmpCtx = new (window.AudioContext || window.webkitAudioContext)();
+  const decoded = await tmpCtx.decodeAudioData(arrayBuffer);
+  const offCtx = new OfflineAudioContext(1, Math.ceil(decoded.duration * 16000), 16000);
+  const src = offCtx.createBufferSource();
+  src.buffer = decoded;
+  src.connect(offCtx.destination);
+  src.start();
+  const resampled = await offCtx.startRendering();
+  tmpCtx.close().catch(() => {});
+  return resampled.getChannelData(0);
 }
 
-/* ─── Speaker Detection ────────────────────────────────────────────────────── */
+// ─── Auto-response for interviewer questions ──────────────────────────────────
+async function processInterviewerQuestion(text) {
+  if (!text?.trim() || !isListening) return;
+  expandPanel();
+  addTranscriptLine(text, 'interviewer');
 
-function detectSpeaker(text) {
-  const lower = text.toLowerCase();
-  if (/\b(i |my |we |our |i've|i'd|i'm)\b/.test(lower)) return 'candidate';
-  if (/\b(you |your |tell me|describe|explain|how would|what is|can you)\b/.test(lower)) return 'interviewer';
-  return 'unknown';
+  // If AI is already responding, queue it
+  if (currentAiId) {
+    pendingAutoSend = true;
+    dom.questionInput.value = text;
+    autoResize();
+    return;
+  }
+
+  dom.questionInput.value = text;
+  autoResize();
+  // Fast path: send immediately without extra screen capture
+  await handleSend();
 }
 
 function addTranscriptLine(text, speaker) {
-  if (!text.trim() || !dom.transcriptFeed) return;
+  if (!text?.trim() || !dom.transcriptFeed) return;
   const line = document.createElement('div');
   line.className = `transcript-line transcript-line--${speaker}`;
-  line.textContent = text.slice(0, 120);
+  line.textContent = text.slice(0, 150);
   dom.transcriptFeed.appendChild(line);
   dom.transcriptFeed.scrollTop = dom.transcriptFeed.scrollHeight;
-  while (dom.transcriptFeed.children.length > 30) {
+  while (dom.transcriptFeed.children.length > 50) {
     dom.transcriptFeed.removeChild(dom.transcriptFeed.firstChild);
   }
 }
 
-function setStatus(state, text) {
-  dom.statusPill.className = `status-pill status-pill--${state}`;
-  const labels = {
-    listening: 'Listening',
-    thinking: 'Thinking',
-    answering: 'Answering',
-    paused: 'Paused',
-    idle: 'Ready',
-    recording: 'Recording',
-  };
-  dom.statusText.textContent = text || labels[state] || 'Ready';
-  if (state === 'thinking') dom.thinkingBar.hidden = false;
-}
-
-function autoResize() {
-  dom.questionInput.style.height = 'auto';
-  dom.questionInput.style.height = Math.min(dom.questionInput.scrollHeight, 160) + 'px';
-}
-
-/* ─── Insights ─────────────────────────────────────────────────────────────── */
-
-function updateInsights(question) {
-  if (!question?.trim()) return;
-
-  dom.insightQuestion.textContent = question.slice(0, 200);
-
-  let detectedType = 'technical';
-  for (const [type, pattern] of Object.entries(QUESTION_TYPES)) {
-    if (pattern.test(question)) { detectedType = type; break; }
-  }
-
-  dom.insightType?.querySelectorAll('.type-pill').forEach((pill) => {
-    pill.classList.toggle('active', pill.dataset.type === detectedType);
-  });
-
-  const confidence = Math.min(95, 55 + question.split(/\s+/).length * 3);
-  dom.confidenceFill.style.width = `${confidence}%`;
-  dom.confidenceText.textContent = `${confidence}%`;
-
-  const keywords = question.match(/\b[A-Z][a-z]+(?:\.js|Script)?|\b[A-Z]{2,}\b/g) || [];
-  const unique = [...new Set(keywords.map((k) => k.toLowerCase()))].slice(0, 6);
-  dom.insightKeywords.innerHTML = unique.length
-    ? unique.map((k) => `<span class="tag tag--skill">${escapeHtml(k)}</span>`).join('')
-    : '<span class="hint">—</span>';
-
-  const followups = {
-    behavioral: 'May ask for metrics or specific outcomes',
-    coding: 'May ask to optimize or add edge cases',
-    system: 'May ask about trade-offs and scaling',
-    hr: 'May ask about timeline and expectations',
-    managerial: 'May ask about conflict resolution',
-    technical: 'May ask for deeper explanation',
-  };
-  dom.insightFollowup.textContent = followups[detectedType] || '—';
-}
-
-/* ─── Chat ─────────────────────────────────────────────────────────────────── */
-
+// ─── Chat send ────────────────────────────────────────────────────────────────
 async function handleSend() {
   const question = dom.questionInput.value.trim();
-  
-  // Check if we have anything to send: either new question, screen text, or an unsent user message at the end of history
-  const hasUnsentUserMsg = messages.length > 0 && messages[messages.length - 1].role === 'user';
-  if (!question && !currentScreenText && !hasUnsentUserMsg) return;
+  const hasImages = pendingImages.length > 0;
+  const hasText = !!question;
+  const hasContext = attachmentContext.filter(a => a._pending).length > 0;
 
+  if (!hasText && !hasImages && !hasContext && messages.length === 0) return;
+
+  expandPanel();
   const startTime = performance.now();
-  dom.btnAsk.disabled = true;
+  if (dom.btnAsk) dom.btnAsk.disabled = true;
   setStatus('thinking');
+  dom.thinkingBar.hidden = false;
 
-  if (question || (!hasUnsentUserMsg && currentScreenText)) {
-    messages.push({ id: Date.now(), role: 'user', content: question || '[Screen content]' });
+  // Build user message content
+  let userContent = question || '';
+  const inlineImages = [...pendingImages];   // images to inline
+  const pendingCtx   = attachmentContext.filter(a => a._pending);  // pending context
+
+  // Add user message with images and text
+  const userMsgId = Date.now();
+  let userMsgContent = userContent;
+  if (inlineImages.length > 0) {
+    userMsgContent = inlineImages.map(img => `![${img.name}](${img.dataUrl})`).join('\n') + (userContent ? '\n\n' + userContent : '');
   }
-  
+
+  if (userMsgContent || inlineImages.length > 0) {
+    messages.push({
+      id: userMsgId,
+      role: 'user',
+      content: userMsgContent,
+      isMarkdown: inlineImages.length > 0,
+      images: inlineImages,
+    });
+  }
+
+  // Finalize pending attachments (mark as sent)
+  pendingCtx.forEach(a => { delete a._pending; });
+  pendingImages = [];
+  refreshPendingAttachmentsUI();
+
+  // Build AI message placeholder
   currentAiId = Date.now() + 1;
   messages.push({ id: currentAiId, role: 'ai', content: '' });
 
-  totalTokens += Math.ceil(((question || '').length + currentScreenText.length) / 4);
-  dom.tokenBadge.textContent = `${totalTokens} tok`;
+  totalTokens += Math.ceil((userContent.length) / 4);
+  if (dom.tokenBadge) dom.tokenBadge.textContent = `${totalTokens} tok`;
 
-  renderMessages();
-  if (question) {
-    updateInsights(question);
-  }
-
+  // Render
   dom.questionInput.value = '';
   autoResize();
-
+  renderMessages();
+  updateContextChips();
   setStatus('answering');
 
-  // Map history to include full file content if present
-  const historyToSend = messages.slice(0, -1).map(msg => {
-    if (msg.fullFileContent) {
-      // Extract file name from the markdown content
-      const fileHeader = msg.content.split('\n')[0] || '';
-      return {
-        role: msg.role,
-        content: `${fileHeader}\n\n\`\`\`\n${msg.fullFileContent}\n\`\`\``
-      };
-    }
-    return { role: msg.role, content: msg.content };
+  // Build history for LLM (exclude current empty AI placeholder)
+  const historyToSend = messages.slice(0, -1).map((msg) => ({
+    role: msg.role,
+    content: msg.fullFileContent
+      ? `${msg.content.split('\n')[0] || ''}\n\n\`\`\`\n${msg.fullFileContent}\n\`\`\``
+      : msg.content,
+  }));
+
+  // Build attachment context string
+  const attachmentText = attachmentContext.map(a => `### Attachment: ${a.name}\n${a.content}`).join('\n\n');
+
+  // Build inline image data for AI (Gemini vision)
+  const imagePayload = inlineImages.map(img => ({
+    name: img.name, base64: img.base64, mimeType: img.mimeType
+  }));
+
+  await api.askLLM({
+    question: userContent || '',
+    screenText: '',  // OCR removed; images are sent directly
+    conversationHistory: historyToSend,
+    chatMode,
+    attachmentContext: attachmentText,
+    images: imagePayload,
   });
 
-  await api.askLLM({ 
-    question: question || '', 
-    screenText: currentScreenText, 
-    conversationHistory: historyToSend 
-  });
-
-  dom.latencyBadge.textContent = `${Math.round(performance.now() - startTime)} ms`;
+  if (dom.latencyBadge) dom.latencyBadge.textContent = `${Math.round(performance.now() - startTime)} ms`;
 }
 
+// ─── Clear context ────────────────────────────────────────────────────────────
+function clearContext() {
+  attachmentContext = [];
+  pendingImages = [];
+  dom.questionInput.value = '';
+  autoResize();
+  refreshPendingAttachmentsUI();
+  updateContextChips();
+}
+
+// ─── Export chat ──────────────────────────────────────────────────────────────
+function exportChat() {
+  const text = messages
+    .map(m => `## ${m.role === 'user' ? 'You' : 'Assistant'}\n\n${m.content}`)
+    .join('\n\n---\n\n');
+  const blob = new Blob([text], { type: 'text/markdown' });
+  const a = document.createElement('a');
+  a.href = URL.createObjectURL(blob);
+  a.download = `ibypass-chat-${Date.now()}.md`;
+  a.click();
+}
+
+// ─── File attachment handler ──────────────────────────────────────────────────
+async function handleFileAttach(file, type) {
+  if (!file) return;
+  expandPanel();
+
+  if (type === 'image') {
+    const reader = new FileReader();
+    reader.onload = (e) => {
+      const dataUrl = e.target.result;
+      const base64 = dataUrl.split(',')[1];
+      const mimeType = file.type || 'image/png';
+      pendingImages.push({ name: file.name, dataUrl, base64, mimeType });
+      refreshPendingAttachmentsUI();
+      updateContextChips();
+    };
+    reader.readAsDataURL(file);
+
+  } else if (type === 'audio') {
+    setStatus('thinking', 'Transcribing audio…');
+    try {
+      const arrayBuffer = await file.arrayBuffer();
+      const Float32PCM = await resampleAudioTo16kHz(arrayBuffer);
+      const result = await api.transcribeAudio(Float32PCM.buffer, 'audio/pcm-f32', { autoReply: false });
+      if (result.success && result.text) {
+        dom.questionInput.value = result.text;
+        autoResize();
+        attachmentContext.push({ name: file.name, content: result.text, type: 'audio', _pending: true });
+        refreshPendingAttachmentsUI();
+        updateContextChips();
+      }
+      setStatus('idle');
+    } catch (err) {
+      console.error('[FileAttach] Audio transcription error:', err);
+      setStatus('idle');
+    }
+
+  } else {
+    // Text files: parse and add to context
+    try {
+      setStatus('thinking', `Parsing ${file.name}…`);
+      const text = await readFileText(file);
+      setStatus('idle');
+
+      const displayLimit = 2000;
+      const displayContent = text.length > displayLimit
+        ? text.slice(0, displayLimit) + '\n\n… (truncated in view; full content sent to AI)'
+        : text;
+
+      const ctxEntry = { name: file.name, content: text.slice(0, 12000), type, _pending: true };
+      attachmentContext.push(ctxEntry);
+
+      messages.push({
+        id: Date.now(),
+        role: 'user',
+        content: `📎 **${file.name}**\n\n\`\`\`\n${displayContent}\n\`\`\``,
+        fullFileContent: text,
+        isMarkdown: true,
+      });
+      renderMessages();
+      refreshPendingAttachmentsUI();
+      updateContextChips();
+    } catch (err) {
+      console.error('[FileAttach] Parse error:', err);
+      setStatus('idle');
+    }
+  }
+}
+
+async function readFileText(file) {
+  if (file.path) {
+    const result = await api.parseFile(file.path);
+    if (result.success) return result.text;
+    throw new Error(result.error || 'Parse failed');
+  }
+  return await file.text();
+}
+
+function handleDrop(e) {
+  e.preventDefault();
+  dom.composer?.classList.remove('drag-over');
+  const file = e.dataTransfer.files?.[0];
+  if (file) handleFileAttach(file, file.type.startsWith('image/') ? 'image' : 'file');
+}
+
+async function pasteClipboard() {
+  try {
+    const items = await navigator.clipboard.read();
+    for (const item of items) {
+      const imgType = item.types.find(t => t.startsWith('image/'));
+      if (imgType) {
+        const blob = await item.getType(imgType);
+        const reader = new FileReader();
+        reader.onload = (e) => {
+          const dataUrl = e.target.result;
+          const base64 = dataUrl.split(',')[1];
+          pendingImages.push({ name: 'Clipboard image', dataUrl, base64, mimeType: imgType });
+          refreshPendingAttachmentsUI();
+          updateContextChips();
+          expandPanel();
+        };
+        reader.readAsDataURL(blob);
+        return;
+      }
+    }
+    // Text clipboard
+    const text = await navigator.clipboard.readText();
+    if (text) {
+      dom.questionInput.value = text;
+      autoResize();
+      expandPanel();
+    }
+  } catch {
+    alert('Clipboard access denied.');
+  }
+}
+
+async function promptAndAttachUrl() {
+  const url = prompt('Paste URL to include as context:');
+  if (!url?.trim()) return;
+  try {
+    const text = await fetch(url.trim()).then(r => r.text()).catch(() => url);
+    attachmentContext.push({ name: url.slice(0, 40), content: text.slice(0, 8000), type: 'url', _pending: true });
+    messages.push({ id: Date.now(), role: 'user', content: `🔗 **URL:** ${url}`, isMarkdown: true });
+    expandPanel();
+    renderMessages();
+    refreshPendingAttachmentsUI();
+    updateContextChips();
+  } catch {
+    attachmentContext.push({ name: url, content: url, type: 'url', _pending: true });
+    refreshPendingAttachmentsUI();
+    updateContextChips();
+  }
+}
+
+// ─── Render messages ──────────────────────────────────────────────────────────
 function renderMessages() {
   if (!messages.length) {
     dom.chat.innerHTML = `
       <div class="chat__empty">
         <div class="chat__empty-icon">
-          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="url(#grad)" stroke-width="1.5">
-            <defs><linearGradient id="grad" x1="0%" y1="0%" x2="100%" y2="100%">
+          <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="url(#grad2)" stroke-width="1.5">
+            <defs><linearGradient id="grad2" x1="0%" y1="0%" x2="100%" y2="100%">
               <stop offset="0%" stop-color="#00D4AA"/><stop offset="100%" stop-color="#EC4899"/>
             </linearGradient></defs>
             <path d="M12 2a3 3 0 00-3 3v7a3 3 0 006 0V5a3 3 0 00-3-3z"/>
@@ -1243,73 +1201,55 @@ function renderMessages() {
     return;
   }
 
-  dom.chat.innerHTML = messages.map((msg) => {
-    const isUser = msg.role === 'user';
-    const isStreaming = !isUser && msg.id === currentAiId && !msg.content;
-
-    if (isStreaming) {
-      return `<div class="msg msg--ai" data-msg-id="${msg.id}"><span class="msg__role">Assistant</span><div class="typing-indicator"><span></span><span></span><span></span></div></div>`;
-    }
-
-    if (msg.type === 'voice') {
-      return `
-        <div class="msg msg--user" data-msg-id="${msg.id}">
-          <span class="msg__role">You</span>
-          <div class="msg__voice">🎤 Voice message</div>
-        </div>`;
-    }
-
-    const content = isUser && !msg.isMarkdown
-      ? escapeHtml(msg.content)
-      : renderAiContent(msg.content);
-
-    return `
-      <div class="msg msg--${isUser ? 'user' : 'ai'}" data-msg-id="${msg.id}">
-        <span class="msg__role">${isUser ? 'You' : 'Assistant'}</span>
-        <div class="msg__bubble">${content}</div>
-      </div>`;
-  }).join('');
-
+  dom.chat.innerHTML = messages.map(buildMsgHtml).join('');
   enhanceCodeBlocks();
-  dom.chat.scrollTop = dom.chat.scrollHeight;
+  // Scroll to bottom on full re-render (e.g., first message, error, etc.)
+  userScrolledUp = false;
+  smartScrollToBottom();
 }
 
-function enhanceCodeBlocksForElement(element) {
-  element.querySelectorAll('pre code').forEach((block) => {
-    if (typeof hljs !== 'undefined') {
-      hljs.highlightElement(block);
-    }
-    const pre = block.closest('pre');
-    if (!pre || pre.querySelector('.code-block__header')) return;
+function buildMsgHtml(msg) {
+  const isUser = msg.role === 'user';
+  const isStreaming = !isUser && msg.id === currentAiId && !msg.content;
 
-    const langMatch = block.className.match(/language-(\w+)/);
-    const lang = langMatch ? langMatch[1] : 'code';
+  if (isStreaming) {
+    return `<div class="msg msg--ai" data-msg-id="${msg.id}">
+      <span class="msg__role">Assistant</span>
+      <div class="typing-indicator"><span></span><span></span><span></span></div>
+    </div>`;
+  }
 
-    const header = document.createElement('div');
-    header.className = 'code-block__header';
-    header.innerHTML = `
-      <span class="code-block__lang">${escapeHtml(lang)}</span>
-      <div class="code-block__actions">
-        <button class="code-block__btn" data-action="copy">Copy</button>
-        <button class="code-block__btn" data-action="expand">Expand</button>
-        <button class="code-block__btn" data-action="download">Download</button>
-        <button class="code-block__btn" data-action="wrap">Wrap</button>
-      </div>`;
-    pre.insertBefore(header, block);
+  const content = isUser && !msg.isMarkdown
+    ? escapeHtml(msg.content)
+    : renderAiContent(msg.content);
 
-    header.querySelectorAll('.code-block__btn').forEach((btn) => {
-      btn.addEventListener('click', () => handleCodeAction(btn, pre, block, lang));
-    });
-  });
+  return `<div class="msg msg--${isUser ? 'user' : 'ai'}" data-msg-id="${msg.id}">
+    <span class="msg__role">${isUser ? 'You' : 'Assistant'}</span>
+    <div class="msg__bubble">${content}</div>
+  </div>`;
 }
+
+// ─── AI content rendering ─────────────────────────────────────────────────────
+const STAR_SECTIONS = [
+  { key: 'situation', label: 'Situation', pattern: /\*\*(?:Situation|S):\*\*\s*([\s\S]*?)(?=\*\*(?:Task|Action|Result|T|A|R):|\n\n|$)/i },
+  { key: 'task',      label: 'Task',      pattern: /\*\*(?:Task|T):\*\*\s*([\s\S]*?)(?=\*\*(?:Action|Result|Situation|A|R|S):|\n\n|$)/i },
+  { key: 'action',    label: 'Action',    pattern: /\*\*(?:Action|A):\*\*\s*([\s\S]*?)(?=\*\*(?:Result|Situation|Task|R|S|T):|\n\n|$)/i },
+  { key: 'result',    label: 'Result',    pattern: /\*\*(?:Result|R):\*\*\s*([\s\S]*?)(?=\*\*(?:Situation|Task|Action|S|T|A):|\n\n|$)/i },
+];
+
+const CODING_SECTIONS = [
+  { key: 'problem',      label: 'Problem',    pattern: /\*\*(?:Problem):\*\*\s*([\s\S]*?)(?=\*\*(?:Approach|Complexity|Code|Test|Optimization):|\n\n|$)/i },
+  { key: 'approach',     label: 'Approach',   pattern: /\*\*(?:Approach):\*\*\s*([\s\S]*?)(?=\*\*(?:Problem|Complexity|Code|Test|Optimization):|\n\n|$)/i },
+  { key: 'complexity',   label: 'Complexity', pattern: /\*\*(?:Complexity|Time\/Space):\*\*\s*([\s\S]*?)(?=\*\*(?:Problem|Approach|Code|Test|Optimization):|\n\n|$)/i },
+  { key: 'test',         label: 'Test Cases', pattern: /\*\*(?:Test Cases?|Tests?):\*\*\s*([\s\S]*?)(?=\*\*(?:Problem|Approach|Complexity|Code|Optimization):|\n\n|$)/i },
+  { key: 'optimization', label: 'Optimization',pattern:/\*\*(?:Optimization|Follow[- ]?up):\*\*\s*([\s\S]*?)(?=\*\*(?:Problem|Approach|Complexity|Code|Test):|\n\n|$)/i },
+];
 
 function renderAiContent(text) {
   if (!text) return '';
-
-  const starMatch = STAR_SECTIONS.some((s) => s.pattern.test(text));
-  const codingMatch = CODING_SECTIONS.some((s) => s.pattern.test(text));
-
-  if (starMatch) return renderStarCards(text);
+  const starMatch   = STAR_SECTIONS.some(s => s.pattern.test(text));
+  const codingMatch = CODING_SECTIONS.some(s => s.pattern.test(text));
+  if (starMatch)   return renderStarCards(text);
   if (codingMatch) return renderCodingPanels(text);
   return marked.parse(text);
 }
@@ -1318,41 +1258,31 @@ function renderStarCards(text) {
   const cards = STAR_SECTIONS.map(({ key, label, pattern }) => {
     const m = text.match(pattern);
     if (!m?.[1]?.trim()) return '';
-    return `
-      <div class="star-card star-card--${key}">
-        <div class="star-card__label">${label}</div>
-        <div>${marked.parse(m[1].trim())}</div>
-      </div>`;
+    return `<div class="star-card star-card--${key}"><div class="star-card__label">${label}</div><div>${marked.parse(m[1].trim())}</div></div>`;
   }).filter(Boolean).join('');
-
-  if (cards) return `<div class="star-cards">${cards}</div>`;
-  return marked.parse(text);
+  return cards ? `<div class="star-cards">${cards}</div>` : marked.parse(text);
 }
 
 function renderCodingPanels(text) {
-  let html = marked.parse(text);
   const panels = CODING_SECTIONS.map(({ key, label, pattern }) => {
     const m = text.match(pattern);
     if (!m?.[1]?.trim()) return '';
-    return `
-      <div class="coding-panel coding-panel--${key}">
-        <div class="coding-panel__label">${label}</div>
-        <div>${marked.parse(m[1].trim())}</div>
-      </div>`;
+    return `<div class="coding-panel coding-panel--${key}"><div class="coding-panel__label">${label}</div><div>${marked.parse(m[1].trim())}</div></div>`;
   }).filter(Boolean).join('');
-
-  if (panels) {
-    html = html.replace(/\*\*(?:Problem|Approach|Complexity|Test Cases?|Optimization)[^*]*\*\*[\s\S]*?(?=\*\*|$)/gi, '');
-    html = `<div class="coding-panels">${panels}</div>${html}`;
-  }
-  return html;
+  if (!panels) return marked.parse(text);
+  let html = marked.parse(text);
+  html = html.replace(/\*\*(?:Problem|Approach|Complexity|Test Cases?|Optimization)[^*]*\*\*[\s\S]*?(?=\*\*|$)/gi, '');
+  return `<div class="coding-panels">${panels}</div>${html}`;
 }
 
+// ─── Code block enhancements ──────────────────────────────────────────────────
 function enhanceCodeBlocks() {
-  dom.chat.querySelectorAll('pre code').forEach((block) => {
-    if (typeof hljs !== 'undefined') {
-      hljs.highlightElement(block);
-    }
+  enhanceCodeBlocksForElement(dom.chat);
+}
+
+function enhanceCodeBlocksForElement(el) {
+  el.querySelectorAll('pre code').forEach((block) => {
+    if (typeof hljs !== 'undefined') hljs.highlightElement(block);
     const pre = block.closest('pre');
     if (!pre || pre.querySelector('.code-block__header')) return;
 
@@ -1367,7 +1297,6 @@ function enhanceCodeBlocks() {
         <button class="code-block__btn" data-action="copy">Copy</button>
         <button class="code-block__btn" data-action="expand">Expand</button>
         <button class="code-block__btn" data-action="download">Download</button>
-        <button class="code-block__btn" data-action="wrap">Wrap</button>
       </div>`;
     pre.insertBefore(header, block);
 
@@ -1381,7 +1310,7 @@ function handleCodeAction(btn, pre, code, lang) {
   const action = btn.dataset.action;
   if (action === 'copy') {
     navigator.clipboard.writeText(code.textContent);
-    btn.textContent = 'Copied';
+    btn.textContent = 'Copied!';
     setTimeout(() => { btn.textContent = 'Copy'; }, 1500);
   }
   if (action === 'expand') {
@@ -1395,180 +1324,14 @@ function handleCodeAction(btn, pre, code, lang) {
     a.download = `snippet.${lang === 'code' ? 'txt' : lang}`;
     a.click();
   }
-  if (action === 'wrap') {
-    pre.classList.toggle('wrap');
-    btn.textContent = pre.classList.contains('wrap') ? 'No Wrap' : 'Wrap';
-  }
 }
 
-/* ─── Toolbar Actions ──────────────────────────────────────────────────────── */
-
-async function captureScreen() {
-  setStatus('thinking', 'Capturing...');
-  await api.captureScreen();
-  dom.ctxScreenshotStatus?.classList.add('active');
-  setStatus('listening');
-}
-
-function toggleListening() {
-  isListening = !isListening;
-  const btn = document.getElementById('tb-pause');
-  if (isListening) {
-    btn?.classList.remove('active');
-    if (isRecording) recognition?.start();
-    setStatus('listening');
-  } else {
-    btn?.classList.add('active');
-    recognition?.stop();
-    setStatus('paused');
-  }
-}
-
-function toggleLiveMonitoring() {
-  isLiveMonitoring = !isLiveMonitoring;
-  const btn = document.getElementById('tb-screen');
-  if (isLiveMonitoring) {
-    btn?.classList.add('active');
-    liveInterval = setInterval(() => api.captureScreen(), 2500);
-  } else {
-    btn?.classList.remove('active');
-    clearInterval(liveInterval);
-    liveInterval = null;
-  }
-}
-
-function clearContext() {
-  currentScreenText = '';
-  dom.questionInput.value = '';
-  dom.ctxOcrStatus?.classList.remove('active');
-  dom.ctxScreenshotStatus?.classList.remove('active');
-  dom.insightQuestion.textContent = '—';
-  dom.confidenceFill.style.width = '0%';
-  dom.confidenceText.textContent = '—%';
-  dom.insightKeywords.innerHTML = '';
-  dom.insightFollowup.textContent = '—';
-}
-
-function exportChat() {
-  const text = messages.map((m) => `## ${m.role === 'user' ? 'You' : 'Assistant'}\n\n${m.content}`).join('\n\n---\n\n');
-  const blob = new Blob([text], { type: 'text/markdown' });
-  const a = document.createElement('a');
-  a.href = URL.createObjectURL(blob);
-  a.download = `ibypass-chat-${Date.now()}.md`;
-  a.click();
-}
-
-async function pasteClipboard(mode = 'text') {
-  try {
-    if (mode === 'image') {
-      const items = await navigator.clipboard.read();
-      for (const item of items) {
-        const imgType = item.types.find((t) => t.startsWith('image/'));
-        if (imgType) {
-          const blob = await item.getType(imgType);
-          const url = URL.createObjectURL(blob);
-          messages.push({ id: Date.now(), role: 'user', content: `![Clipboard image](${url})`, isMarkdown: true });
-          renderMessages();
-          return;
-        }
-      }
-    }
-    const text = await navigator.clipboard.readText();
-    if (mode === 'code') {
-      dom.questionInput.value = '```\n' + text + '\n```';
-    } else {
-      dom.questionInput.value = text;
-    }
-    autoResize();
-  } catch {
-    alert('Clipboard access denied.');
-  }
-}
-
-function handleDrop(e) {
-  e.preventDefault();
-  dom.composer?.classList.remove('drag-over');
-  const file = e.dataTransfer.files?.[0];
-  if (file) handleFileAttach(file, file.type.startsWith('image/') ? 'image' : 'file');
-}
-
-async function handleFileAttach(file, type) {
-  if (!file) return;
-
-  if (type === 'image') {
-    const url = URL.createObjectURL(file);
-    messages.push({
-      id: Date.now(),
-      role: 'user',
-      content: `![${file.name}](${url})`,
-      isMarkdown: true,
-    });
-    renderMessages();
-  } else if (type === 'audio') {
-    messages.push({ id: Date.now(), role: 'user', type: 'voice', content: file.name });
-    renderMessages();
-    // Read audio file and send to STT
-    try {
-      const arrayBuffer = await file.arrayBuffer();
-      setStatus('thinking', 'Transcribing audio...');
-      const Float32PCM = await resampleAudioTo16kHz(arrayBuffer);
-      const result = await api.transcribeAudio(Float32PCM, 'audio/pcm-f32');
-      if (result.success && result.text) {
-        dom.questionInput.value = result.text;
-        autoResize();
-        handleSend();
-      } else {
-        setStatus('idle');
-      }
-    } catch (err) {
-      console.error('[FileAttach] Audio transcription failed:', err);
-      setStatus('idle');
-    }
-  } else {
-    // PDF, DOCX, TXT or general code files
-    try {
-      setStatus('thinking', `Parsing ${file.name}...`);
-      const result = await api.parseFile(file.path);
-      setStatus('idle');
-      
-      if (result.success) {
-        // Truncate display to avoid massive bubble in UI, but keep full content for LLM
-        const displayLimit = 2000;
-        let displayContent = result.text;
-        if (result.text.length > displayLimit) {
-          displayContent = result.text.slice(0, displayLimit) + '\n\n... (content truncated in chat bubble but sent fully to AI)';
-        }
-
-        messages.push({
-          id: Date.now(),
-          role: 'user',
-          content: `📎 **Attached File:** ${file.name}\n\n\`\`\`\n${displayContent}\n\`\`\``,
-          // Store full text in a separate field so that handleSend can include it fully
-          fullFileContent: result.text,
-          isMarkdown: true,
-        });
-        renderMessages();
-      } else {
-        alert(`Failed to parse file: ${result.error || 'Unknown error'}`);
-      }
-    } catch (err) {
-      console.error('[FileAttach] Parsing failed:', err);
-      messages.push({
-        id: Date.now(),
-        role: 'user',
-        content: `📎 **Attached File (parsing failed):** ${file.name}`,
-        isMarkdown: true,
-      });
-      renderMessages();
-      setStatus('idle');
-    }
-  }
-}
-
+// ─── Util ─────────────────────────────────────────────────────────────────────
 function escapeHtml(text) {
   const d = document.createElement('div');
   d.textContent = text;
   return d.innerHTML;
 }
 
+// ─── Boot ─────────────────────────────────────────────────────────────────────
 init();

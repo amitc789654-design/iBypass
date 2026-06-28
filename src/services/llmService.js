@@ -16,18 +16,19 @@ const { GoogleGenerativeAI } = require('@google/generative-ai');
 
 // ─── LLM Streaming Helper ─────────────────────────────────────────────────────
 async function streamLLM(config, onChunk) {
-  const { provider, providerConfig, question, screenText, resumeData, jobDescription, customInstructions, language, conversationHistory } = config;
+  const { provider, providerConfig, question, screenText, images, resumeData, jobDescription, customInstructions, extraInfo, language, conversationHistory, chatMode, attachmentContext } = config;
 
-  const systemPrompt = _buildSystemPrompt({ resumeData, jobDescription, customInstructions, language });
-  const userPrompt = _buildUserPrompt({ question, screenText });
+  const systemPrompt = _buildSystemPrompt({ resumeData, jobDescription, customInstructions, extraInfo, language, chatMode });
+  const userPrompt = _buildUserPrompt({ question, screenText, attachmentContext });
+  const inlineImages = images || [];
 
   switch (provider) {
     case 'gemini':
-      return await _streamGemini(providerConfig, systemPrompt, userPrompt, conversationHistory, onChunk);
+      return await _streamGemini(providerConfig, systemPrompt, userPrompt, conversationHistory, inlineImages, onChunk);
     case 'openai':
-      return await _streamOpenAI(providerConfig, systemPrompt, userPrompt, conversationHistory, onChunk);
+      return await _streamOpenAI(providerConfig, systemPrompt, userPrompt, conversationHistory, inlineImages, onChunk);
     case 'anthropic':
-      return await _streamAnthropic(providerConfig, systemPrompt, userPrompt, conversationHistory, onChunk);
+      return await _streamAnthropic(providerConfig, systemPrompt, userPrompt, conversationHistory, inlineImages, onChunk);
     case 'xai':
       return await _streamXAI(providerConfig, systemPrompt, userPrompt, conversationHistory, onChunk);
     case 'deepseek':
@@ -38,26 +39,76 @@ async function streamLLM(config, onChunk) {
       return await _streamMistral(providerConfig, systemPrompt, userPrompt, conversationHistory, onChunk);
     case 'glm':
       return await _streamGLM(providerConfig, systemPrompt, userPrompt, conversationHistory, onChunk);
+    case 'kimi':
+      return await _streamOpenAICompatible(providerConfig, systemPrompt, userPrompt, conversationHistory, inlineImages, onChunk, 'https://api.moonshot.cn/v1/chat/completions', 'Kimi');
+    case 'nvidia':
+      return await _streamOpenAICompatible(providerConfig, systemPrompt, userPrompt, conversationHistory, inlineImages, onChunk, 'https://integrate.api.nvidia.com/v1/chat/completions', 'NVIDIA');
     default:
       throw new Error(`Unsupported provider: ${provider}`);
   }
 }
 
+// Helper to parse a message content string into Gemini parts (text + images)
+function _parseMessageToParts(content) {
+  const parts = [];
+  // Regex to match markdown images ![alt](data:image/...;base64,...)
+  const imageRegex = /!\[([^\]]*)\]\((data:image\/([^;]+);base64,([^\)]+))\)/g;
+  let lastIndex = 0;
+  let match;
+
+  while ((match = imageRegex.exec(content)) !== null) {
+    // Add text before the image
+    if (match.index > lastIndex) {
+      parts.push({ text: content.slice(lastIndex, match.index) });
+    }
+    // Add the image as an inline data part
+    const mimeType = `image/${match[3]}`;
+    const base64Data = match[4];
+    parts.push({
+      inlineData: {
+        mimeType,
+        data: base64Data
+      }
+    });
+    lastIndex = match.index + match[0].length;
+  }
+  // Add any remaining text
+  if (lastIndex < content.length) {
+    parts.push({ text: content.slice(lastIndex) });
+  }
+  // If no parts (shouldn't happen), just add the whole text
+  if (parts.length === 0) {
+    parts.push({ text: content });
+  }
+  return parts;
+}
+
 // ─── Gemini Streaming ─────────────────────────────────────────────────────────
-async function _streamGemini(config, systemPrompt, userPrompt, conversationHistory, onChunk) {
+async function _streamGemini(config, systemPrompt, userPrompt, conversationHistory, inlineImages, onChunk) {
   const genAI = new GoogleGenerativeAI(config.apiKey);
   const model = genAI.getGenerativeModel({ 
     model: config.model || 'gemini-2.0-flash',
     systemInstruction: systemPrompt
   });
 
-  const history = conversationHistory?.map(msg => ({
-    role: msg.role === 'ai' ? 'model' : 'user',
-    parts: [{ text: msg.content }]
-  })) || [];
+  const history = conversationHistory?.map(msg => {
+    const role = msg.role === 'ai' ? 'model' : 'user';
+    const parts = _parseMessageToParts(msg.content);
+    return { role, parts };
+  }) || [];
 
   const chat = model.startChat({ history });
-  const result = await chat.sendMessageStream([userPrompt]);
+
+  // Build user parts: text + any inline images
+  let userParts = _parseMessageToParts(userPrompt);
+  if (inlineImages?.length > 0) {
+    const imageParts = inlineImages.map(img => ({
+      inlineData: { mimeType: img.mimeType || 'image/png', data: img.base64 }
+    }));
+    userParts = [...imageParts, ...userParts];
+  }
+
+  const result = await chat.sendMessageStream(userParts);
 
   let fullText = '';
   for await (const chunk of result.stream) {
@@ -70,9 +121,23 @@ async function _streamGemini(config, systemPrompt, userPrompt, conversationHisto
 }
 
 // ─── OpenAI Streaming ─────────────────────────────────────────────────────────
-async function _streamOpenAI(config, systemPrompt, userPrompt, conversationHistory, onChunk) {
+async function _streamOpenAI(config, systemPrompt, userPrompt, conversationHistory, inlineImages, onChunk) {
   const apiKey = config.apiKey;
   const model = config.model || 'gpt-4o';
+
+  // Build user content: text + images
+  let userContent;
+  if (inlineImages?.length > 0) {
+    userContent = [
+      ...inlineImages.map(img => ({
+        type: 'image_url',
+        image_url: { url: `data:${img.mimeType};base64,${img.base64}`, detail: 'high' }
+      })),
+      { type: 'text', text: userPrompt }
+    ];
+  } else {
+    userContent = userPrompt;
+  }
 
   const messages = [
     { role: 'system', content: systemPrompt },
@@ -80,40 +145,44 @@ async function _streamOpenAI(config, systemPrompt, userPrompt, conversationHisto
       role: msg.role === 'ai' ? 'assistant' : 'user',
       content: msg.content
     })) || []),
-    { role: 'user', content: userPrompt }
+    { role: 'user', content: userContent }
   ];
 
   const response = await fetch('https://api.openai.com/v1/chat/completions', {
     method: 'POST',
-    headers: {
-      'Content-Type': 'application/json',
-      'Authorization': `Bearer ${apiKey}`
-    },
-    body: JSON.stringify({
-      model,
-      messages,
-      stream: true
-    })
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+    body: JSON.stringify({ model, messages, stream: true })
   });
 
-  if (!response.ok) {
-    throw new Error(`OpenAI API error: ${response.status}`);
-  }
-
+  if (!response.ok) throw new Error(`OpenAI API error: ${response.status}`);
   return _readStream(response, onChunk);
 }
 
 // ─── Anthropic Streaming ──────────────────────────────────────────────────────
-async function _streamAnthropic(config, systemPrompt, userPrompt, conversationHistory, onChunk) {
+async function _streamAnthropic(config, systemPrompt, userPrompt, conversationHistory, inlineImages, onChunk) {
   const apiKey = config.apiKey;
   const model = config.model || 'claude-3-5-sonnet-20241022';
+
+  // Build user content with optional images
+  let userContent;
+  if (inlineImages?.length > 0) {
+    userContent = [
+      ...inlineImages.map(img => ({
+        type: 'image',
+        source: { type: 'base64', media_type: img.mimeType || 'image/png', data: img.base64 }
+      })),
+      { type: 'text', text: userPrompt }
+    ];
+  } else {
+    userContent = userPrompt;
+  }
 
   const messages = [
     ...(conversationHistory?.map(msg => ({
       role: msg.role === 'ai' ? 'assistant' : 'user',
       content: msg.content
     })) || []),
-    { role: 'user', content: userPrompt }
+    { role: 'user', content: userContent }
   ];
 
   const response = await fetch('https://api.anthropic.com/v1/messages', {
@@ -123,19 +192,10 @@ async function _streamAnthropic(config, systemPrompt, userPrompt, conversationHi
       'x-api-key': apiKey,
       'anthropic-version': '2023-06-01'
     },
-    body: JSON.stringify({
-      model,
-      system: systemPrompt,
-      messages,
-      max_tokens: 4096,
-      stream: true
-    })
+    body: JSON.stringify({ model, system: systemPrompt, messages, max_tokens: 4096, stream: true })
   });
 
-  if (!response.ok) {
-    throw new Error(`Anthropic API error: ${response.status}`);
-  }
-
+  if (!response.ok) throw new Error(`Anthropic API error: ${response.status}`);
   return _readAnthropicStream(response, onChunk);
 }
 
@@ -275,6 +335,43 @@ async function _streamMistral(config, systemPrompt, userPrompt, conversationHist
   return _readStream(response, onChunk);
 }
 
+// ─── OpenAI-compatible streaming (Kimi, NVIDIA, etc.) ────────────────────────
+async function _streamOpenAICompatible(config, systemPrompt, userPrompt, conversationHistory, inlineImages, onChunk, endpoint, label) {
+  const apiKey = config.apiKey;
+  const model = config.model;
+
+  let userContent;
+  if (inlineImages?.length > 0) {
+    userContent = [
+      ...inlineImages.map(img => ({
+        type: 'image_url',
+        image_url: { url: `data:${img.mimeType};base64,${img.base64}`, detail: 'high' }
+      })),
+      { type: 'text', text: userPrompt }
+    ];
+  } else {
+    userContent = userPrompt;
+  }
+
+  const messages = [
+    { role: 'system', content: systemPrompt },
+    ...(conversationHistory?.map(msg => ({
+      role: msg.role === 'ai' ? 'assistant' : 'user',
+      content: msg.content
+    })) || []),
+    { role: 'user', content: userContent }
+  ];
+
+  const response = await fetch(endpoint, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', 'Authorization': `Bearer ${apiKey}` },
+    body: JSON.stringify({ model, messages, stream: true, max_tokens: 4096 })
+  });
+
+  if (!response.ok) throw new Error(`${label} API error: ${response.status}`);
+  return _readStream(response, onChunk);
+}
+
 // ─── GLM Streaming ────────────────────────────────────────────────────────────
 async function _streamGLM(config, systemPrompt, userPrompt, conversationHistory, onChunk) {
   const apiKey = config.apiKey;
@@ -379,45 +476,73 @@ async function _readAnthropicStream(response, onChunk) {
 }
 
 // ─── Prompt Builders ──────────────────────────────────────────────────────────
-function _buildSystemPrompt({ resumeData, jobDescription, customInstructions, language }) {
-  let prompt = `You are iBypass — a real-time AI interview assistant running locally on the candidate's machine.
+function _buildSystemPrompt({ resumeData, jobDescription, customInstructions, extraInfo, language, chatMode = 'interview' }) {
+  const modeInstructions = {
+    interview: 'You are in LIVE INTERVIEW MODE. Answer as the candidate would speak — confident, concise, first-person when appropriate. Reference resume and JD naturally.',
+    coding: 'You are in CODING MODE. Structure: **Understanding**, **Approach**, **Complexity** (time/space), **Solution** (complete code), **Test Cases**, **Edge Cases**, **Optimization**.',
+    system: 'You are in SYSTEM DESIGN MODE. Structure: **Requirements**, **High-Level Architecture**, **Components**, **Database**, **Scaling**, **Caching**, **Security**, **Trade-offs**.',
+    mock: 'You are in MOCK INTERVIEW MODE. Act as the interviewer — ask one clear question at a time, then wait. Be professional and realistic.',
+    general: 'You are in GENERAL CHAT MODE. Answer like ChatGPT — clear, helpful, well-structured Markdown.',
+  };
 
-Your job:
-- Answer concisely, clearly, and helpfully.
-- **For behavioral questions**: Use STAR format (Situation, Task, Action, Result).
-- **For technical questions**: Use Concept, Explanation, Examples, Best Practices, Pitfalls.
-- **For coding questions**: Use Problem Understanding, Approach, Complexity, Optimized Solution, Code, Test Cases, Edge Cases.
-- **For system design questions**: Break it down clearly with bullet points and diagrams (Mermaid when appropriate).
+  let prompt = `You are iBypass — a premium real-time interview copilot.
+
+${modeInstructions[chatMode] || modeInstructions.interview}
+
+FORMATTING RULES (always follow):
+- Use clean Markdown with short paragraphs.
+- Use bullet lists for enumerations.
+- Use tables when comparing concepts.
+- Use fenced code blocks with language tags for all code.
+- For behavioral answers use **Situation**, **Task**, **Action**, **Result** headers.
+- Be direct — no filler, no "As an AI model".
+- Keep answers scannable in under 60 seconds of reading unless coding/system design.
 
 `;
 
   if (customInstructions?.trim()) {
-    prompt += `\nCustom Instructions:\n${customInstructions.trim()}\n`;
+    prompt += `\n## Custom Instructions (priority)\n${customInstructions.trim()}\n`;
+  }
+
+  if (extraInfo?.trim()) {
+    prompt += `\n## Extra Context & Background Information\n${extraInfo.trim().slice(0, 8000)}\n`;
   }
 
   if (jobDescription?.trim()) {
-    prompt += `\nJob Description Context:\n${jobDescription.trim().slice(0, 4000)}\n`;
+    prompt += `\n## Job Description (align answers to this role)\n${jobDescription.trim().slice(0, 5000)}\n`;
   }
 
   if (resumeData) {
-    prompt += `\nCandidate's Resume Context:\n${JSON.stringify(resumeData, null, 2)}\n`;
+    if (resumeData.aiSummary) {
+      prompt += `\n## Candidate Resume — AI Summary\n${resumeData.aiSummary.slice(0, 4000)}\n`;
+    }
+    const raw = resumeData.rawText || (typeof resumeData === 'string' ? resumeData : '');
+    if (raw) {
+      prompt += `\n## Candidate Resume — Full Text\n${raw.slice(0, 8000)}\n`;
+    } else if (!resumeData.aiSummary) {
+      prompt += `\n## Candidate Resume\n${JSON.stringify(resumeData, null, 2).slice(0, 6000)}\n`;
+    }
   }
 
-  if (language !== 'auto' && language) {
-    prompt += `\nRespond in language: ${language}\n`;
+  if (language && language !== 'auto') {
+    prompt += `\nRespond in: ${language}\n`;
   }
 
   return prompt;
 }
 
-function _buildUserPrompt({ question, screenText }) {
+function _buildUserPrompt({ question, screenText, attachmentContext }) {
   let prompt = '';
 
-  if (screenText && screenText.trim().length > 50) {
-    prompt += `\nOn-screen Content (OCR):\n${screenText}\n`;
+  if (attachmentContext?.trim()) {
+    prompt += `\n## Attached Context\n${attachmentContext.trim().slice(0, 8000)}\n`;
   }
 
-  prompt += `\nQuestion:\n${question || 'Please analyze the screen content and provide helpful context.'}\n\n---\n\nAnswer now in clean Markdown.`;
+  if (screenText && screenText.trim().length > 30) {
+    prompt += `\n## On-Screen Content (OCR)\n${screenText.trim().slice(0, 6000)}\n`;
+  }
+
+  prompt += `\n## Current Question / Task\n${question?.trim() || 'Analyze all context above and provide the best interview answer.'}\n\n---\n\nAnswer now.`;
 
   return prompt;
 }
@@ -501,6 +626,22 @@ async function validateApiKey({ provider, apiKey, model }) {
       return { valid: true, message: 'Valid', credits: 'Available' };
     }
 
+    if (serviceProvider === 'kimi') {
+      const res = await fetch('https://api.moonshot.cn/v1/models', {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return { valid: true, message: 'Valid', credits: 'Available' };
+    }
+
+    if (serviceProvider === 'nvidia') {
+      const res = await fetch('https://integrate.api.nvidia.com/v1/models', {
+        headers: { Authorization: `Bearer ${apiKey}` },
+      });
+      if (!res.ok) throw new Error(`HTTP ${res.status}`);
+      return { valid: true, message: 'Valid', credits: 'Available' };
+    }
+
     return { valid: false, message: 'Provider not yet supported for validation' };
   } catch (err) {
     return { valid: false, message: err.message || 'Invalid API key' };
@@ -518,14 +659,16 @@ async function summarizeText({ text, provider, apiKey, model }) {
     return result.response.text();
   }
 
-  if (['openai', 'xai', 'deepseek', 'qwen', 'mistral', 'glm'].includes(serviceProvider)) {
+  if (['openai', 'xai', 'deepseek', 'qwen', 'mistral', 'glm', 'kimi', 'nvidia'].includes(serviceProvider)) {
     const endpoints = {
       openai: 'https://api.openai.com/v1/chat/completions',
       xai: 'https://api.x.ai/v1/chat/completions',
       deepseek: 'https://api.deepseek.com/v1/chat/completions',
       qwen: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
       mistral: 'https://api.mistral.ai/v1/chat/completions',
-      glm: 'https://open.bigmodel.cn/api/paas/v4/chat/completions'
+      glm: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+      kimi: 'https://api.moonshot.cn/v1/chat/completions',
+      nvidia: 'https://integrate.api.nvidia.com/v1/chat/completions',
     };
 
     const res = await fetch(endpoints[serviceProvider], {
@@ -548,8 +691,82 @@ async function summarizeText({ text, provider, apiKey, model }) {
   throw new Error('Summarize requires a configured API key for a supported provider');
 }
 
+async function enhanceResume({ rawText, provider, apiKey, model }) {
+  const serviceProvider = provider === 'google' ? 'gemini' : provider;
+  const prompt = `Analyze this resume and produce a structured summary for an AI interview assistant. Include:
+- Key skills and technologies
+- Work experience highlights (company, role, achievements)
+- Notable projects
+- Education
+- Strengths to emphasize in interviews
+- Potential weak points to address
+
+Resume:
+${rawText.slice(0, 12000)}
+
+Return clean Markdown. Be factual — only use information from the resume.`;
+
+  if (serviceProvider === 'gemini') {
+    const genAI = new GoogleGenerativeAI(apiKey);
+    const m = genAI.getGenerativeModel({ model: model || 'gemini-2.0-flash' });
+    const result = await m.generateContent(prompt);
+    return result.response.text();
+  }
+
+  const endpoints = {
+    openai: 'https://api.openai.com/v1/chat/completions',
+    xai: 'https://api.x.ai/v1/chat/completions',
+    deepseek: 'https://api.deepseek.com/v1/chat/completions',
+    qwen: 'https://dashscope.aliyuncs.com/compatible-mode/v1/chat/completions',
+    mistral: 'https://api.mistral.ai/v1/chat/completions',
+    glm: 'https://open.bigmodel.cn/api/paas/v4/chat/completions',
+    kimi: 'https://api.moonshot.cn/v1/chat/completions',
+    nvidia: 'https://integrate.api.nvidia.com/v1/chat/completions',
+    anthropic: null,
+  };
+
+  if (serviceProvider === 'anthropic') {
+    const res = await fetch('https://api.anthropic.com/v1/messages', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'x-api-key': apiKey,
+        'anthropic-version': '2023-06-01',
+      },
+      body: JSON.stringify({
+        model: model || 'claude-3-5-haiku-20241022',
+        max_tokens: 2048,
+        messages: [{ role: 'user', content: prompt }],
+      }),
+    });
+    if (!res.ok) throw new Error(`Anthropic error: ${res.status}`);
+    const data = await res.json();
+    return data.content?.[0]?.text || '';
+  }
+
+  const endpoint = endpoints[serviceProvider];
+  if (!endpoint) throw new Error('Enhance requires a supported provider');
+
+  const res = await fetch(endpoint, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'application/json',
+      Authorization: `Bearer ${apiKey}`,
+    },
+    body: JSON.stringify({
+      model: model || 'gpt-4o-mini',
+      messages: [{ role: 'user', content: prompt }],
+      max_tokens: 2048,
+    }),
+  });
+  if (!res.ok) throw new Error(`${serviceProvider} error: ${res.status}`);
+  const data = await res.json();
+  return data.choices?.[0]?.message?.content || '';
+}
+
 module.exports = {
   streamLLM,
   validateApiKey,
   summarizeText,
+  enhanceResume,
 };

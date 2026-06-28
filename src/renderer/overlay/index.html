@@ -3,341 +3,178 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>iBypass — Interview Assistant</title>
+  <title>iBypass</title>
   <link rel="stylesheet" href="../shared/theme.css">
   <link rel="stylesheet" href="overlay.css">
   <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/highlight.js@11.9.0/styles/github-dark.min.css">
 </head>
 <body>
-  <div class="app-shell interview" id="app-shell">
-    <!-- Header -->
-    <header class="titlebar">
-      <div class="titlebar__brand">
-        <img class="titlebar__logo" src="../assets/icons/image.png" alt="iBypass Logo">
-        <span class="titlebar__name">iBypass</span>
-        <div class="status-pill" id="status-pill">
+  <div class="stealth-shell" id="app-shell">
+
+    <!-- ─── Minimal HUD bar ──────────────────────────────────────────────── -->
+    <header class="hud-bar glass-panel" id="hud-bar">
+      <div class="hud-bar__left">
+        <img class="hud-logo" src="../assets/icons/image.png" alt="">
+        <span class="hud-brand">iBypass</span>
+        <button class="icon-btn icon-btn--panel" id="btn-toggle-panel" title="Expand/collapse assistant">
+          <svg viewBox="0 0 24 24" id="panel-toggle-icon"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <label class="listen-toggle" title="Listen for interviewer audio">
+          <input type="checkbox" id="listen-toggle" aria-label="Listen">
+          <span class="listen-toggle__track"><span class="listen-toggle__thumb"></span></span>
+        </label>
+        <label class="listen-toggle listen-toggle--mic" title="Talk / Candidate mic (Auto detect &amp; reply)">
+          <input type="checkbox" id="mic-toggle" aria-label="Talk">
+          <span class="listen-toggle__track"><span class="listen-toggle__thumb"></span></span>
+        </label>
+        <div class="status-pill status-pill--idle" id="status-pill">
           <span class="status-pill__dot"></span>
-          <span id="status-text">Idle</span>
+          <span id="status-text">Ready</span>
         </div>
+        <span class="hud-timer" id="session-timer">00:00</span>
+        <span class="hud-model" id="header-model"></span>
       </div>
-
-      <div class="header-center">
-        <div class="waveform-viz" id="waveform-viz" aria-hidden="true">
-          <span class="waveform-viz__bar"></span>
-          <span class="waveform-viz__bar"></span>
-          <span class="waveform-viz__bar"></span>
-          <span class="waveform-viz__bar"></span>
-          <span class="waveform-viz__bar"></span>
-          <span class="waveform-viz__bar"></span>
-          <span class="waveform-viz__bar"></span>
-          <span class="waveform-viz__bar"></span>
+      <div class="hud-bar__actions">
+        <button class="hud-btn" id="tb-clear" title="Clear attachments">
+          <svg viewBox="0 0 24 24"><path d="M3 6h18M19 6l-1 14H6L5 6M10 11v6M14 11v6"/><path d="M9 6V4h6v2"/></svg>
+        </button>
+        <div class="opacity-slider-container" title="Adjust opacity">
+          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="10"/><path d="M12 2v20M12 6h8M12 9h9.5M12 12h10M12 15h9.5M12 18h8"/></svg>
+          <input type="range" id="tb-opacity-slider" min="25" max="100" value="98">
         </div>
-        <div class="audio-meters" id="audio-meters">
-          <div class="meter" title="Microphone">
-            <span class="meter__label">MIC</span>
-            <div class="meter__bar"><div class="meter__fill meter__fill--mic" id="meter-mic"></div></div>
-          </div>
-          <div class="meter" title="System Audio">
-            <span class="meter__label">SYS</span>
-            <div class="meter__bar"><div class="meter__fill meter__fill--sys" id="meter-sys"></div></div>
-          </div>
-          <div class="meter" title="Bluetooth">
-            <span class="meter__label">BT</span>
-            <div class="meter__bar"><div class="meter__fill meter__fill--bt" id="meter-bt"></div></div>
-          </div>
-          <div class="meter" title="Headset">
-            <span class="meter__label">HS</span>
-            <div class="meter__bar"><div class="meter__fill meter__fill--hs" id="meter-hs"></div></div>
-          </div>
-          <div class="meter" title="Screen Audio">
-            <span class="meter__label">SCR</span>
-            <div class="meter__bar"><div class="meter__fill meter__fill--scr" id="meter-scr"></div></div>
-          </div>
-        </div>
-      </div>
-
-      <div class="header-info">
-        <span class="header-info__model" id="header-model">—</span>
-        <span class="badge badge--gradient" id="latency-badge">— ms</span>
-        <span class="badge" id="token-badge" title="Estimated tokens">0 tok</span>
-        <span class="badge" id="session-timer">00:00</span>
-      </div>
-
-      <div class="transparency-control" title="Glass transparency">
-        <svg viewBox="0 0 24 24" width="12" height="12" fill="none" stroke="currentColor" stroke-width="2"><circle cx="12" cy="12" r="9"/><path d="M12 3v18"/></svg>
-        <input type="range" id="transparency-slider" min="0" max="100" value="82" aria-label="Transparency">
-      </div>
-
-      <div class="titlebar__actions">
-        <select class="device-select" id="device-select" title="Audio device">
-          <option value="default">Default Mic</option>
-        </select>
-        <button class="titlebar__btn" id="tb-always-top" title="Always on top">
-          <svg viewBox="0 0 24 24"><path d="M12 2l3 7h7l-5.5 4.5L18 21l-6-4-6 4 1.5-7.5L2 9h7z"/></svg>
-        </button>
-        <button class="titlebar__btn" id="tb-pin" title="Pin window">
-          <svg viewBox="0 0 24 24"><path d="M12 17v5M9 3h6l1 7 4 2v3H4v-3l4-2 1-7z"/></svg>
-        </button>
-        <button class="titlebar__btn" id="tb-settings" title="Settings">
-          <svg viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/></svg>
-        </button>
-        <span class="titlebar__sep"></span>
-        <button class="titlebar__btn" id="tb-minimize" title="Minimize">
+        <button class="hud-btn hud-btn--ghost" id="tb-minimize" title="Minimize">
           <svg viewBox="0 0 24 24"><line x1="5" y1="12" x2="19" y2="12"/></svg>
         </button>
-        <button class="titlebar__btn" id="tb-maximize" title="Maximize">
-          <svg viewBox="0 0 24 24"><rect x="5" y="5" width="14" height="14" rx="1"/></svg>
-        </button>
-        <button class="titlebar__btn titlebar__btn--close" id="tb-close" title="Hide">
-          <svg viewBox="0 0 24 24"><line x1="6" y1="6" x2="18" y2="18"/><line x1="18" y1="6" x2="6" y2="18"/></svg>
+        <button class="hud-btn hud-btn--close" id="tb-close" title="Hide">
+          <svg viewBox="0 0 24 24"><line x1="18" y1="6" x2="6" y2="18"/><line x1="6" y1="6" x2="18" y2="18"/></svg>
         </button>
       </div>
     </header>
 
     <div class="thinking-bar" id="thinking-bar" hidden></div>
 
-    <!-- Main 3-panel body -->
-    <main class="interview__body" id="interview-body">
-      <!-- Left Sidebar -->
-      <aside class="sidebar sidebar--left" id="sidebar-left">
-        <div class="sidebar__header">
-          <button class="sidebar__toggle" id="toggle-left" title="Collapse sidebar (&lt;)">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="15 18 9 12 15 6"/></svg>
+    <!-- ─── Expandable response panel ────────────────────────────────────── -->
+    <div class="response-panel" id="response-panel" hidden>
+
+      <!-- Mode pills with collapse -->
+      <div class="response-panel__head">
+        <button class="icon-btn" id="btn-toggle-modes" title="Expand/collapse modes">
+          <svg viewBox="0 0 24 24" id="modes-toggle-icon"><polyline points="6 9 12 15 18 9"/></svg>
+        </button>
+        <div class="mode-pills" id="chat-mode">
+          <button class="mode-pill active" data-mode="interview">Interview</button>
+          <button class="mode-pill" data-mode="coding">Coding</button>
+          <button class="mode-pill" data-mode="system">System</button>
+          <button class="mode-pill" data-mode="mock">Mock</button>
+          <button class="mode-pill" data-mode="general">Chat</button>
+        </div>
+        <div class="panel-head-actions">
+          <button class="icon-btn" id="btn-export" title="Export chat">
+            <svg viewBox="0 0 24 24"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
           </button>
-          <span class="sidebar__title">Context</span>
         </div>
-        <div class="sidebar__content">
-          <div class="panel__head">Context Sources</div>
-          <div class="context-list">
-            <label class="context-item">
-              <input type="checkbox" id="ctx-audio" checked>
-              <span class="context-item__icon ctx-audio"></span>
-              <span>Interview Audio</span>
-              <span class="context-item__status active"></span>
-            </label>
-            <label class="context-item">
-              <input type="checkbox" id="ctx-ocr" checked>
-              <span class="context-item__icon ctx-ocr"></span>
-              <span>Screen OCR</span>
-              <span class="context-item__status" id="ctx-ocr-status"></span>
-            </label>
-            <label class="context-item">
-              <input type="checkbox" id="ctx-screenshots" checked>
-              <span class="context-item__icon ctx-screenshot"></span>
-              <span>Screenshots</span>
-              <span class="context-item__status" id="ctx-screenshot-status"></span>
-            </label>
-            <label class="context-item">
-              <input type="checkbox" id="ctx-resume" checked>
-              <span class="context-item__icon ctx-resume"></span>
-              <span>Resume</span>
-              <span class="context-item__status" id="ctx-resume-status"></span>
-            </label>
-            <label class="context-item">
-              <input type="checkbox" id="ctx-jd" checked>
-              <span class="context-item__icon ctx-jd"></span>
-              <span>Job Description</span>
-              <span class="context-item__status" id="ctx-jd-status"></span>
-            </label>
-          </div>
+      </div>
 
-          <div class="panel__head panel__head--sub">Speakers</div>
-          <div class="speaker-legend">
-            <div class="speaker speaker--candidate"><span></span> Candidate</div>
-            <div class="speaker speaker--interviewer"><span></span> Interviewer</div>
-            <div class="speaker speaker--unknown"><span></span> Unknown</div>
-          </div>
-
-          <div class="panel__head panel__head--sub">History</div>
-          <div class="transcript-feed" id="transcript-feed"></div>
+      <!-- Transcription (hidden unless enabled in setup) -->
+      <div class="transcript-strip" id="transcript-strip" hidden>
+        <div class="transcript-strip__header">
+          <span class="transcript-strip__label">Transcription</span>
+          <button class="icon-btn" id="btn-toggle-transcript" title="Expand/collapse transcription">
+            <svg viewBox="0 0 24 24" id="transcript-toggle-icon"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
         </div>
-        <div class="sidebar__resize" id="resize-left" data-side="left"></div>
-      </aside>
+        <div class="transcript-feed" id="transcript-feed" hidden></div>
+      </div>
 
-      <!-- Center Chat -->
-      <section class="chat-area">
+      <div class="context-chips" id="context-chips" aria-label="Active context sources"></div>
+
+      <!-- Chat with expand/collapse -->
+      <div class="chat-section" id="chat-section">
+        <div class="chat-section__header">
+          <span class="chat-section__label">Conversation</span>
+          <button class="icon-btn" id="btn-toggle-chat" title="Expand/collapse chat">
+            <svg viewBox="0 0 24 24" id="chat-toggle-icon"><polyline points="6 9 12 15 18 9"/></svg>
+          </button>
+        </div>
         <div class="chat" id="chat">
           <div class="chat__empty">
             <div class="chat__empty-icon">
-              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="url(#grad)" stroke-width="1.5">
-                <defs><linearGradient id="grad" x1="0%" y1="0%" x2="100%" y2="100%">
+              <svg viewBox="0 0 24 24" width="28" height="28" fill="none" stroke="url(#grad1)" stroke-width="1.5">
+                <defs><linearGradient id="grad1" x1="0%" y1="0%" x2="100%" y2="100%">
                   <stop offset="0%" stop-color="#00D4AA"/><stop offset="100%" stop-color="#EC4899"/>
                 </linearGradient></defs>
                 <path d="M12 2a3 3 0 00-3 3v7a3 3 0 006 0V5a3 3 0 00-3-3z"/>
                 <path d="M19 10v2a7 7 0 01-14 0v-2M12 19v3"/>
               </svg>
             </div>
-            <p>Listening for interview questions</p>
-            <span class="hint">Speak naturally or use the composer below</span>
+            <p>Ready for interview questions</p>
+            <span class="hint">Toggle listen for auto-transcription, or type below</span>
           </div>
         </div>
-      </section>
+      </div>
 
-      <!-- Right Sidebar -->
-      <aside class="sidebar sidebar--right" id="sidebar-right">
-        <div class="sidebar__header">
-          <span class="sidebar__title">Live Insights</span>
-          <button class="sidebar__toggle" id="toggle-right" title="Collapse sidebar (&gt;)">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><polyline points="9 18 15 12 9 6"/></svg>
-          </button>
-        </div>
-        <div class="sidebar__content">
-          <div class="insight-block">
-            <span class="label">Detected Question</span>
-            <p class="insight-value" id="insight-question">—</p>
-          </div>
-          <div class="insight-block">
-            <span class="label">Question Type</span>
-            <div class="type-pills" id="insight-type">
-              <span class="type-pill" data-type="behavioral">Behavioral</span>
-              <span class="type-pill" data-type="coding">Coding</span>
-              <span class="type-pill" data-type="system">System Design</span>
-              <span class="type-pill" data-type="hr">HR</span>
-              <span class="type-pill" data-type="managerial">Managerial</span>
-              <span class="type-pill" data-type="technical">Technical</span>
-            </div>
-          </div>
-          <div class="insight-block">
-            <span class="label">Confidence</span>
-            <div class="confidence-bar">
-              <div class="confidence-bar__fill" id="confidence-fill" style="width:0%"></div>
-            </div>
-            <span class="hint" id="confidence-text">—%</span>
-          </div>
-          <div class="insight-block">
-            <span class="label">Keywords</span>
-            <div class="tag-list" id="insight-keywords"></div>
-          </div>
-          <div class="insight-block">
-            <span class="label">Follow-Up Prediction</span>
-            <p class="insight-value insight-value--sm" id="insight-followup">—</p>
-          </div>
-        </div>
-        <div class="sidebar__resize" id="resize-right" data-side="right"></div>
-      </aside>
-    </main>
+      <!-- Unified composer -->
+      <div class="composer-wrapper">
+        <div class="pending-attachments" id="pending-attachments" hidden></div>
 
-    <!-- Floating Composer -->
-    <div class="composer-float" id="composer-float">
-      <div class="composer glass-panel" id="composer">
-        <div class="composer__input-wrap">
-          <textarea id="question-input" class="composer__input" placeholder="Ask a question, paste content, or drop files..." rows="1"></textarea>
-          <button class="composer__send btn btn--primary btn--sm" id="btn-ask" title="Send (Enter)">
-            <svg viewBox="0 0 24 24" width="14" height="14" fill="none" stroke="currentColor" stroke-width="2"><line x1="22" y1="2" x2="11" y2="13"/><polygon points="22 2 15 22 11 13 2 9 22 2"/></svg>
-          </button>
+        <div class="hud-input glass-panel--subtle" id="composer">
+          <textarea id="question-input" class="hud-input__field" placeholder="Type a message or question…" rows="1"></textarea>
+          <button class="hud-input__send btn btn--primary btn--sm" id="btn-ask">Send</button>
         </div>
-        <div class="composer__toolbar">
-          <div class="composer__tool-group">
-            <div class="composer__tool-wrap">
-              <button class="composer__tool" id="btn-plus" title="Upload">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><line x1="12" y1="5" x2="12" y2="19"/><line x1="5" y1="12" x2="19" y2="12"/></svg>
-              </button>
-              <div class="dropdown-menu" id="menu-plus">
-                <button class="dropdown-menu__item" data-action="upload-image">Upload Image</button>
-                <button class="dropdown-menu__item" data-action="upload-pdf">Upload PDF</button>
-                <button class="dropdown-menu__item" data-action="upload-docx">Upload DOCX</button>
-                <button class="dropdown-menu__item" data-action="upload-txt">Upload TXT</button>
-                <div class="dropdown-menu__sep"></div>
-                <button class="dropdown-menu__item" data-action="upload-screenshot">Upload Screenshot</button>
-                <button class="dropdown-menu__item" data-action="upload-clipboard">Upload Clipboard</button>
-                <button class="dropdown-menu__item" data-action="upload-audio">Upload Audio</button>
-              </div>
-            </div>
-            <button class="composer__tool" id="btn-attach" title="Attach file">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>
+
+        <div class="composer-toolbar">
+          <button class="composer-tool" id="cmp-mic" title="Record voice (STT)">
+            <svg viewBox="0 0 24 24"><path d="M12 2a3 3 0 00-3 3v7a3 3 0 006 0V5a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v3"/></svg>
+          </button>
+
+          <div class="hud-tool-wrap composer-tool-wrap">
+            <button class="composer-tool" id="cmp-attach" title="Attach file">
+              <svg viewBox="0 0 24 24"><path d="M21.44 11.05l-9.19 9.19a6 6 0 01-8.49-8.49l9.19-9.19a4 4 0 015.66 5.66l-9.2 9.19a2 2 0 01-2.83-2.83l8.49-8.48"/></svg>
             </button>
-            <div class="composer__tool-wrap">
-              <button class="composer__tool" id="btn-mic" title="Microphone">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M12 2a3 3 0 00-3 3v7a3 3 0 006 0V5a3 3 0 00-3-3z"/><path d="M19 10v2a7 7 0 01-14 0v-2M12 19v3"/></svg>
-              </button>
-              <div class="dropdown-menu" id="menu-mic">
-                <button class="dropdown-menu__item" data-action="mic-ptt">Push To Talk</button>
-                <button class="dropdown-menu__item" data-action="mic-continuous">Continuous Mode</button>
-                <button class="dropdown-menu__item" data-action="mic-voice-cmd">Voice Command Mode</button>
-                <button class="dropdown-menu__item" data-action="mic-stt">Speech To Text</button>
-              </div>
-            </div>
-            <div class="composer__tool-wrap">
-              <button class="composer__tool" id="btn-system-audio" title="Capture System Audio">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 10H9a2 2 0 00-2 2v0a2 2 0 002 2h5M17 12v-2a5 5 0 00-5-5H6a2 2 0 00-2 2v6a2 2 0 002 2h6a5 5 0 005-5v-2"/></svg>
-              </button>
-              <div class="dropdown-menu" id="menu-system-audio">
-                <button class="dropdown-menu__item" data-action="system-audio-start">Start System Audio Capture</button>
-                <button class="dropdown-menu__item" data-action="system-audio-stop">Stop System Audio Capture</button>
-              </div>
-            </div>
-            <div class="composer__tool-wrap">
-              <button class="composer__tool" id="btn-camera" title="Camera">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>
-              </button>
-              <div class="dropdown-menu" id="menu-camera">
-                <button class="dropdown-menu__item" data-action="cam-webcam">Capture Webcam</button>
-                <button class="dropdown-menu__item" data-action="cam-region">Capture Screen Region</button>
-                <button class="dropdown-menu__item" data-action="cam-window">Capture Window</button>
-              </div>
-            </div>
-            <button class="composer__tool" id="btn-pdf" title="Upload PDF">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M14 2H6a2 2 0 00-2 2v16a2 2 0 002 2h12a2 2 0 002-2V8z"/><polyline points="14 2 14 8 20 8"/></svg>
-            </button>
-            <button class="composer__tool" id="btn-image" title="Upload Image">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/><polyline points="21 15 16 10 5 21"/></svg>
-            </button>
-            <div class="composer__tool-wrap">
-              <button class="composer__tool" id="btn-clipboard" title="Clipboard">
-                <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M16 4h2a2 2 0 012 2v14a2 2 0 01-2 2H6a2 2 0 01-2-2V6a2 2 0 012-2h2"/><rect x="8" y="2" width="8" height="4" rx="1"/></svg>
-              </button>
-              <div class="dropdown-menu" id="menu-clipboard">
-                <button class="dropdown-menu__item" data-action="clip-image">Paste image</button>
-                <button class="dropdown-menu__item" data-action="clip-code">Paste code</button>
-                <button class="dropdown-menu__item" data-action="clip-screenshot">Paste screenshot</button>
-                <button class="dropdown-menu__item" data-action="clip-question">Paste copied question</button>
-              </div>
+            <div class="dropdown-menu dropdown-menu--up" id="menu-attach">
+              <button class="dropdown-menu__item" data-action="attach-image">Image</button>
+              <button class="dropdown-menu__item" data-action="attach-pdf">PDF</button>
+              <button class="dropdown-menu__item" data-action="attach-docx">DOCX</button>
+              <button class="dropdown-menu__item" data-action="attach-txt">Text / Code</button>
+              <button class="dropdown-menu__item" data-action="attach-audio">Audio</button>
+              <div class="dropdown-menu__sep"></div>
+              <button class="dropdown-menu__item" data-action="attach-clipboard">Paste Clipboard</button>
+              <button class="dropdown-menu__item" data-action="attach-url">URL</button>
             </div>
           </div>
-          <div class="composer__tool-group composer__tool-group--right">
-            <button class="composer__tool" id="tb-screenshot" title="Screenshot">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="3" y="3" width="18" height="18" rx="2"/><circle cx="8.5" cy="8.5" r="1.5"/></svg>
+
+          <div class="hud-tool-wrap composer-tool-wrap">
+            <button class="composer-tool" id="cmp-screenshot" title="Screenshot">
+              <svg viewBox="0 0 24 24"><path d="M23 19a2 2 0 01-2 2H3a2 2 0 01-2-2V8a2 2 0 012-2h4l2-3h6l2 3h4a2 2 0 012 2z"/><circle cx="12" cy="13" r="4"/></svg>
             </button>
-            <button class="composer__tool" id="tb-ocr" title="OCR">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg>
-            </button>
-            <button class="composer__tool" id="tb-screen" title="Live screen capture">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="2" y="3" width="20" height="14" rx="2"/><line x1="8" y1="21" x2="16" y2="21"/><line x1="12" y1="17" x2="12" y2="21"/></svg>
-            </button>
-            <button class="composer__tool" id="tb-pause" title="Pause listening">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><rect x="6" y="4" width="4" height="16"/><rect x="14" y="4" width="4" height="16"/></svg>
-            </button>
-            <button class="composer__tool" id="tb-clear" title="Clear context">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><polyline points="3 6 5 6 21 6"/><path d="M19 6v14a2 2 0 01-2 2H7a2 2 0 01-2-2V6m3 0V4a2 2 0 012-2h4a2 2 0 012 2v2"/></svg>
-            </button>
-            <button class="composer__tool" id="tb-export" title="Export chat">
-              <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="2"><path d="M21 15v4a2 2 0 01-2 2H5a2 2 0 01-2-2v-4"/><polyline points="7 10 12 15 17 10"/><line x1="12" y1="15" x2="12" y2="3"/></svg>
-            </button>
+            <div class="dropdown-menu dropdown-menu--up" id="menu-screenshot">
+              <button class="dropdown-menu__item" data-action="screenshot-full">Full Screen</button>
+              <button class="dropdown-menu__item" data-action="screenshot-select">Select Region</button>
+            </div>
           </div>
+
+          <button class="composer-tool composer-tool--accent" id="btn-analyze" title="Capture screen &amp; analyze">
+            <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="8"/><path d="M21 21l-4.35-4.35"/></svg>
+          </button>
+
+          <span class="composer-meta" id="latency-badge">— ms</span>
+          <span class="composer-meta" id="token-badge">0 tok</span>
         </div>
       </div>
     </div>
 
-    <footer class="app-footer">
-      <span class="app-footer__highlight">Developed by Yash Gaikwad</span>
-      <span class="dot"></span>
-      <span>v1.0.0</span>
-      <span class="dot"></span>
-      <span id="footer-build">Build 1</span>
-      <span class="dot"></span>
-      <span id="footer-provider">—</span>
-      <span class="dot"></span>
-      <span id="footer-model">—</span>
-      <span class="dot"></span>
-      <span id="footer-session">Session 00:00</span>
-    </footer>
+    <input type="file" id="file-image" hidden accept="image/*">
+    <input type="file" id="file-pdf" hidden accept=".pdf">
+    <input type="file" id="file-docx" hidden accept=".docx,.doc">
+    <input type="file" id="file-txt" hidden accept=".txt,.js,.ts,.py,.java,.cpp,.go,.rs,.md,.sql,.json,.yaml,.yml,.xml,.csv">
+    <input type="file" id="file-audio" hidden accept="audio/*">
 
-    <input type="file" id="file-upload" hidden accept="*/*">
-    <input type="file" id="image-upload" hidden accept="image/*">
-    <input type="file" id="pdf-upload" hidden accept=".pdf">
-    <input type="file" id="docx-upload" hidden accept=".docx,.doc">
-    <input type="file" id="txt-upload" hidden accept=".txt">
-    <input type="file" id="audio-upload" hidden accept="audio/*">
+    <div class="region-selector" id="region-selector" hidden>
+      <div class="region-selector__hint">Click and drag to select a screen region</div>
+      <div class="region-selector__box" id="region-box"></div>
+      <button class="region-selector__cancel" id="region-cancel">Cancel</button>
+    </div>
+
   </div>
 
   <script src="../../../node_modules/marked/marked.min.js"></script>
