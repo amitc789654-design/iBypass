@@ -38,6 +38,8 @@ const dom = {
   chkShowTranscript: document.getElementById('chk-show-transcript'),
   chkMinimizeTray: document.getElementById('chk-minimize-tray'),
   chkStartSystem: document.getElementById('chk-start-system'),
+  selectSystemAudioDevice: document.getElementById('select-system-audio-device'),
+  selectMicDevice: document.getElementById('select-mic-device'),
   btnStart: document.getElementById('btn-start'),
   status: document.getElementById('status'),
   footerProvider: document.getElementById('footer-provider'),
@@ -85,6 +87,9 @@ async function init() {
   if (cfg.startWithSystem != null) dom.chkStartSystem.checked = cfg.startWithSystem;
   if (cfg.autoListen != null) dom.chkAutoListen.checked = cfg.autoListen;
   if (cfg.showTranscript != null) dom.chkShowTranscript.checked = cfg.showTranscript;
+
+  // Load and populate audio device dropdowns
+  await loadAudioDevices();
 
   resumeData = cfg.resumeData || null;
 
@@ -213,6 +218,30 @@ function updateJdCounter() {
   dom.jdCounter.textContent = `${dom.inputJd.value.length} chars`;
 }
 
+async function loadAudioDevices() {
+  try {
+    const { systemOutputDevices, micInputDevices } = await api.listAudioDevices();
+
+    // Populate system audio device dropdown
+    const systemSelect = document.getElementById('select-system-audio-device');
+    if (systemOutputDevices && systemSelect) {
+      systemSelect.innerHTML = systemOutputDevices.map(d =>
+        `<option value="${d.id}" ${d.id === store.get('systemAudioDeviceId') ? 'selected' : ''}>${d.name}</option>`
+      ).join('');
+    }
+
+    // Populate mic device dropdown
+    const micSelect = document.getElementById('select-mic-device');
+    if (micInputDevices && micSelect) {
+      micSelect.innerHTML = micInputDevices.map(d =>
+        `<option value="${d.id}" ${d.id === store.get('micAudioDeviceId') ? 'selected' : ''}>${d.name}</option>`
+      ).join('');
+    }
+  } catch (err) {
+    console.error('[Setup] Failed to load audio devices:', err);
+  }
+}
+
 function saveCurrentProviderState() {
   providers[activeProvider] = {
     ...providers[activeProvider],
@@ -275,6 +304,20 @@ function bindEvents() {
 
   dom.inputJd.addEventListener('input', updateJdCounter);
   dom.btnSummarizeJd.addEventListener('click', summarizeJd);
+
+  // Save system audio device when changed
+  if (dom.selectSystemAudioDevice) {
+    dom.selectSystemAudioDevice.addEventListener('change', (e) => {
+      api.saveConfig({ systemAudioDeviceId: e.target.value });
+    });
+  }
+
+  // Save mic device when changed
+  if (dom.selectMicDevice) {
+    dom.selectMicDevice.addEventListener('change', (e) => {
+      api.saveConfig({ micAudioDeviceId: e.target.value });
+    });
+  }
 
   document.querySelectorAll('.chip').forEach((chip) => {
     chip.addEventListener('click', () => {
@@ -450,6 +493,10 @@ async function start() {
     showTranscript: dom.chkShowTranscript.checked,
     minimizeToTray: dom.chkMinimizeTray.checked,
     startWithSystem: dom.chkStartSystem.checked,
+
+    // Pass stored device IDs for audio capture
+    systemAudioDeviceId: store.get('systemAudioDeviceId'),
+    micAudioDeviceId: store.get('micAudioDeviceId'),
   });
 
   if (result.success) {

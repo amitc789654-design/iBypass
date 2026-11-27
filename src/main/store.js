@@ -101,6 +101,14 @@ function initStore() {
         type: 'string',
         default: '',
       },
+      systemAudioDeviceId: {
+        type: 'string',
+        default: '',
+      },
+      micAudioDeviceId: {
+        type: 'string',
+        default: '',
+      },
     },
   });
 }

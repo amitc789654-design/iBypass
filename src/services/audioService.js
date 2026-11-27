@@ -40,7 +40,7 @@ class SystemAudioRecorder extends EventEmitter {
   }
 
   // Start system audio capture (loopback)
-  start() {
+  start(deviceId) {
     if (this.isRecording) return;
     
     try {
@@ -48,9 +48,11 @@ class SystemAudioRecorder extends EventEmitter {
         this.rtAudio = new RtAudio(RtAudioApi.WINDOWS_WASAPI);
       }
 
-      const outputDevice = this.getDefaultOutputDevice();
+      const outputDevice = deviceId
+        ? this.rtAudio.getDevices().find(d => d.id === deviceId)
+        : this.getDefaultOutputDevice();
       if (!outputDevice) {
-        throw new Error('No default output device found');
+        throw new Error('No output device found');
       }
 
       // Configure input parameters for loopback capture (WASAPI loopback)
@@ -183,7 +185,7 @@ class MicAudioRecorder extends EventEmitter {
   }
 
   // Start microphone capture
-  start() {
+  start(deviceId) {
     if (this.isRecording) return;
 
     try {
@@ -191,9 +193,11 @@ class MicAudioRecorder extends EventEmitter {
         this.rtAudio = new RtAudio(RtAudioApi.WINDOWS_WASAPI);
       }
 
-      const inputDevice = this.getDefaultInputDevice();
+      const inputDevice = deviceId
+        ? this.rtAudio.getDevices().find(d => d.id === deviceId)
+        : this.getDefaultInputDevice();
       if (!inputDevice) {
-        throw new Error('No default input device found');
+        throw new Error('No input device found');
       }
 
       // Configure parameters to capture from microphone
@@ -293,10 +297,10 @@ function getSystemAudioRecorder() {
   return systemAudioRecorder;
 }
 
-function startSystemAudioCapture() {
+function startSystemAudioCapture(deviceId) {
   if (isSystemAudioRecording) return;
   const recorder = getSystemAudioRecorder();
-  recorder.start();
+  recorder.start(deviceId);
   isSystemAudioRecording = true;
   return true;
 }
@@ -323,10 +327,10 @@ function getMicAudioRecorder() {
   return micAudioRecorder;
 }
 
-function startMicAudioCapture() {
+function startMicAudioCapture(deviceId) {
   if (isMicAudioRecording) return;
   const recorder = getMicAudioRecorder();
-  recorder.start();
+  recorder.start(deviceId);
   isMicAudioRecording = true;
   return true;
 }

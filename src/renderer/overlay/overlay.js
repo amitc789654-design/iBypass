@@ -78,6 +78,7 @@ let chatExpanded      = true;
 let chatMode          = 'interview';
 let openDropdown      = null;
 let showTranscript    = false;
+let micSendDebounce   = null;
 
 // Region screenshot
 let pendingRegionCrop   = null;
@@ -585,7 +586,12 @@ function bindIpc() {
     addTranscriptLine(text, 'candidate');
     dom.questionInput.value = text;
     autoResize();
-    await handleSend();
+
+    clearTimeout(micSendDebounce);
+    micSendDebounce = setTimeout(async () => {
+      micSendDebounce = null;
+      await handleSend();
+    }, 800);
   });
 
   api.onTriggerAsk(() => handleSend());
@@ -755,53 +761,11 @@ async function toggleCandidateMic() {
 async function startSystemAudioCapture() {
   if (isSystemAudioCapturing) return;
   try {
-    const sources = await api.getScreenSources();
-    if (!sources?.length) { alert('No screen sources available.'); return; }
-
-    const screenSource = sources.find(s => /entire screen|screen 1/i.test(s.name)) || sources[0];
-
-    systemAudioStream = await navigator.mediaDevices.getUserMedia({
-      audio: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: screenSource.id } },
-      video: { mandatory: { chromeMediaSource: 'desktop', chromeMediaSourceId: screenSource.id, maxWidth: 1, maxHeight: 1, maxFrameRate: 1 } },
-    });
-    systemAudioStream.getVideoTracks().forEach(t => t.stop());
-
-    const audioTracks = systemAudioStream.getAudioTracks();
-    if (!audioTracks.length) throw new Error('No audio tracks from desktop capture.');
-
-    const audioOnlyStream = new MediaStream(audioTracks);
-    systemAudioContext = new (window.AudioContext || window.webkitAudioContext)();
-    systemAudioAnalyser = systemAudioContext.createAnalyser();
-    systemAudioAnalyser.fftSize = 512;
-    systemAudioContext.createMediaStreamSource(audioOnlyStream).connect(systemAudioAnalyser);
-
-    const mimeType = MediaRecorder.isTypeSupported('audio/webm;codecs=opus') ? 'audio/webm;codecs=opus' : 'audio/webm';
-    systemAudioRecorder = new MediaRecorder(audioOnlyStream, { mimeType, audioBitsPerSecond: 64000 });
-
-    systemAudioChunks = [];
-    chunkStartTime = Date.now();
-    wasSpeechDetectedInChunk = false;
-
-    systemAudioRecorder.ondataavailable = (e) => { if (e.data.size > 0) systemAudioChunks.push(e.data); };
-
-    systemAudioRecorder.onstop = async () => {
-      if (systemAudioChunks.length > 0 && wasSpeechDetectedInChunk) {
-        const blob = new Blob(systemAudioChunks, { type: mimeType });
-        systemAudioChunks = [];
-        queueSystemAudioChunk(blob, mimeType);
-      } else { systemAudioChunks = []; }
-
-      if (isSystemAudioCapturing && systemAudioRecorder && systemAudioStream?.active) {
-        try { systemAudioRecorder.start(); chunkStartTime = Date.now(); wasSpeechDetectedInChunk = false; } catch { }
-      }
-    };
-
-    systemAudioRecorder.start();
+    const res = await api.toggleSystemAudio();
+    if (!res.success) throw new Error(res.error);
     isSystemAudioCapturing = true;
     dom.listenToggle && (dom.listenToggle.checked = true);
     setStatus('listening', 'Listening for interviewer…');
-    startSystemAudioVAD();
-
   } catch (err) {
     console.error('[SystemAudio] Start failed:', err);
     alert(`Failed to capture system audio: ${err.message}`);
@@ -810,90 +774,23 @@ async function startSystemAudioCapture() {
 }
 
 function stopSystemAudioCapture() {
+  if (!isSystemAudioCapturing) return;
+  try {
+    api.toggleSystemAudio(); // toggle off in main process (audify path)
+  } catch { }
+
   isSystemAudioCapturing = false;
   pendingAutoSend = false;
   systemAudioQueue = [];
+  systemAudioChunks = [];
+  isProcessingSystemAudio = false;
+  wasSpeechDetectedInChunk = false;
 
   clearTimeout(systemVadTimeout);
   systemVadTimeout = null;
 
-  if (systemAudioRecorder?.state !== 'inactive') { try { systemAudioRecorder.stop(); } catch { } }
-  systemAudioRecorder = null;
-
-  systemAudioStream?.getTracks().forEach(t => t.stop());
-  systemAudioStream = null;
-
-  systemAudioContext?.close().catch(() => {});
-  systemAudioContext = null;
-  systemAudioAnalyser = null;
-  systemAudioChunks = [];
-  isProcessingSystemAudio = false;
-
   dom.listenToggle && (dom.listenToggle.checked = false);
   setStatus('idle');
-}
-
-function startSystemAudioVAD() {
-  if (!systemAudioAnalyser || !isSystemAudioCapturing) return;
-  const data = new Uint8Array(systemAudioAnalyser.frequencyBinCount);
-  let isSpeaking = false, speechStart = 0, silenceStart = 0;
-
-  const tick = () => {
-    if (!isSystemAudioCapturing || !systemAudioAnalyser) return;
-    systemAudioAnalyser.getByteFrequencyData(data);
-    const avg = data.reduce((a, b) => a + b, 0) / data.length;
-
-    if (avg > SYS_SILENCE_THRESHOLD) {
-      silenceStart = 0;
-      wasSpeechDetectedInChunk = true;
-      if (!isSpeaking) { isSpeaking = true; speechStart = Date.now(); }
-    } else if (isSpeaking) {
-      if (!silenceStart) silenceStart = Date.now();
-      const silenceDur = Date.now() - silenceStart;
-      const speechDur  = Date.now() - speechStart;
-      if (silenceDur >= SYS_SILENCE_DURATION && speechDur >= SYS_MIN_CHUNK_MS) {
-        isSpeaking = false; silenceStart = 0;
-        if (systemAudioRecorder?.state === 'recording') systemAudioRecorder.stop();
-      }
-    } else {
-      if (Date.now() - chunkStartTime > 6000) {
-        chunkStartTime = Date.now(); wasSpeechDetectedInChunk = false;
-        if (systemAudioRecorder?.state === 'recording') systemAudioRecorder.stop();
-      }
-    }
-
-    if (isSpeaking && (Date.now() - speechStart) >= SYS_MAX_CHUNK_MS) {
-      isSpeaking = false; silenceStart = 0;
-      if (systemAudioRecorder?.state === 'recording') systemAudioRecorder.stop();
-    }
-
-    if (isSystemAudioCapturing) systemVadTimeout = setTimeout(tick, 100);
-  };
-  tick();
-}
-
-function queueSystemAudioChunk(blob, mimeType) {
-  if (!isListening || blob.size < 1000) return;
-  systemAudioQueue.push({ blob, mimeType });
-  processSystemAudioQueue();
-}
-
-async function processSystemAudioQueue() {
-  if (isProcessingSystemAudio || systemAudioQueue.length === 0) return;
-  isProcessingSystemAudio = true;
-  const { blob } = systemAudioQueue.shift();
-  setStatus('thinking', 'Transcribing…');
-  try {
-    const arrayBuffer = await blob.arrayBuffer();
-    const Float32PCM = await resampleAudioTo16kHz(arrayBuffer);
-    await api.transcribeAudio(Float32PCM.buffer, 'audio/pcm-f32', { autoReply: true });
-  } catch (err) {
-    console.error('[SystemAudio] Queue processing error:', err);
-  } finally {
-    isProcessingSystemAudio = false;
-    if (isSystemAudioCapturing && !currentAiId) setStatus('listening', 'Listening…');
-    processSystemAudioQueue();
-  }
 }
 
 async function resampleAudioTo16kHz(arrayBuffer) {

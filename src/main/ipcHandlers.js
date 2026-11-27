@@ -461,12 +461,14 @@ function registerIpcHandlers() {
   // ─── System Audio Capture ──────────────────────────────────────────────────────
   ipcMain.handle('ibypass:system-audio-toggle', async () => {
     try {
+      const store = getStore();
       const currentStatus = getSystemAudioCaptureStatus();
+      const deviceId = store.get('systemAudioDeviceId');
       if (currentStatus) {
         stopSystemAudioCapture();
         return { success: true, isActive: false };
       } else {
-        startSystemAudioCapture();
+        startSystemAudioCapture(deviceId);
         return { success: true, isActive: true };
       }
     } catch (err) {
@@ -484,15 +486,30 @@ function registerIpcHandlers() {
     }
   });
 
+  ipcMain.handle('ibypass:listAudioDevices', async () => {
+    try {
+      const systemRecorder = getSystemAudioRecorder();
+      const micRecorder = getMicAudioRecorder();
+      const systemDevices = systemRecorder.listDevices().filter(d => d.isOutput || d.name.includes('speaker') || d.name.includes('headphone') || d.name.includes('output'));
+      const micDevices = micRecorder.listDevices().filter(d => d.isInput || d.name.includes('mic') || d.name.includes('microphone') || d.name.includes('input'));
+      return { systemOutputDevices: systemDevices, micInputDevices: micDevices };
+    } catch (err) {
+      console.error('[IPC] ibypass:listAudioDevices error:', err);
+      return { systemOutputDevices: [], micInputDevices: [] };
+    }
+  });
+
   // ─── Candidate Mic Capture ──────────────────────────────────────────────────────
   ipcMain.handle('ibypass:mic-audio-toggle', async () => {
     try {
+      const store = getStore();
       const currentStatus = getMicAudioCaptureStatus();
+      const deviceId = store.get('micAudioDeviceId');
       if (currentStatus) {
         stopMicAudioCapture();
         return { success: true, isActive: false };
       } else {
-        startMicAudioCapture();
+        startMicAudioCapture(deviceId);
         return { success: true, isActive: true };
       }
     } catch (err) {

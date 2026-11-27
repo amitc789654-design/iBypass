@@ -21,8 +21,8 @@ let transcriber = null;
 async function getTranscriber() {
   if (!transcriber) {
     const { pipeline } = require('@xenova/transformers');
-    // Use Xenova/whisper-tiny.en which is extremely lightweight (~75MB) and fast.
-    transcriber = await pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny.en');
+    // Use Xenova/whisper-tiny which is multilingual, lightweight (~75MB) and fast.
+    transcriber = await pipeline('automatic-speech-recognition', 'Xenova/whisper-tiny');
   }
   return transcriber;
 }
