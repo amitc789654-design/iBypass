@@ -124,12 +124,17 @@ class SystemAudioRecorder extends EventEmitter {
       monoInt16[i] = (int16Array[i * 2] + int16Array[i * 2 + 1]) / 2;
     }
 
-    // Resample from 44100 to 16000 (simple nearest neighbor for now)
-    const resampled = new Float32Array(Math.floor(monoInt16.length * this.sampleRate / 44100));
+    // Resample from 44100 to 16000 using linear interpolation for better quality
+    const resampledLength = Math.floor(monoInt16.length * this.sampleRate / 44100);
     const ratio = 44100 / this.sampleRate;
-    for (let i = 0; i < resampled.length; i++) {
-      const srcIndex = Math.floor(i * ratio);
-      resampled[i] = monoInt16[srcIndex] / 32768.0; // Normalize to -1.0 to 1.0
+    const resampled = new Float32Array(resampledLength);
+    for (let i = 0; i < resampledLength; i++) {
+      const srcIndex = i * ratio;
+      const srcFloor = Math.floor(srcIndex);
+      const srcCeil = Math.min(srcFloor + 1, monoInt16.length - 1);
+      const frac = srcIndex - srcFloor;
+      // Linear interpolation: (1-fraction) * sample[floor] + fraction * sample[ceil]
+      resampled[i] = (monoInt16[srcFloor] * (1.0 - frac) + monoInt16[srcCeil] * frac) / 32768.0; // Normalize to -1.0 to 1.0
     }
 
     // Add to buffer
