@@ -221,6 +221,8 @@ async function loadConfig() {
 
   chatMode = config.chatMode || 'interview';
   showTranscript = !!config.showTranscript;
+  // Restore chat history from store
+  messages = config.chatHistory || [];
   dom.chatMode?.querySelectorAll('.mode-pill').forEach((p) => {
     p.classList.toggle('active', p.dataset.mode === chatMode);
   });
@@ -531,6 +533,9 @@ function bindIpc() {
     currentAiId = null;
     if (dom.btnAsk) dom.btnAsk.disabled = false;
     dom.thinkingBar.hidden = true;
+
+    // Save chat history persistently
+    api.saveConfig({ chatHistory: messages });
 
     if (isSystemAudioCapturing) {
       setStatus('listening', 'Listening…');

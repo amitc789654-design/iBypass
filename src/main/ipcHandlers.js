@@ -34,29 +34,34 @@ const {
 
 function registerIpcHandlers() {
   const recorder = getSystemAudioRecorder();
+  const store = getStore();
   let currentAudioBuffer = new Float32Array();
   
-  // VAD and STT processing
+  // VAD thresholds from calibrated store values
+  const vadThreshold = store.get('vadThreshold', 0.01);
   let silenceFrames = 0;
-  const SILENCE_THRESHOLD = 15; // 15 frames of silence to stop processing
   const MIN_AUDIO_FRAMES = 50; // Minimum audio length to process
   let isSpeaking = false;
+  let isProcessing = false;
   
   recorder.on('data', (chunk) => {
+    // Skip if previous STT processing still running
+    if (isProcessing) return;
+    
     // Add to current buffer
     const newBuffer = new Float32Array(currentAudioBuffer.length + chunk.length);
     newBuffer.set(currentAudioBuffer);
     newBuffer.set(chunk, currentAudioBuffer.length);
     currentAudioBuffer = newBuffer;
     
-    // Simple VAD: check amplitude
+    // Simple VAD: check amplitude using calibrated threshold
     let avgAmplitude = 0;
     for (let i = 0; i < chunk.length; i++) {
       avgAmplitude += Math.abs(chunk[i]);
     }
     avgAmplitude /= chunk.length;
     
-    if (avgAmplitude > 0.01) { // Threshold for speech
+    if (avgAmplitude > vadThreshold) { // Threshold for speech (calibrated)
       silenceFrames = 0;
       if (!isSpeaking) {
         isSpeaking = true;
@@ -64,14 +69,17 @@ function registerIpcHandlers() {
       }
     } else if (isSpeaking) {
       silenceFrames++;
-      if (silenceFrames >= SILENCE_THRESHOLD) {
+      if (silenceFrames >= 15) { // 15 frames of silence to stop processing
         // End of speech, process
         isSpeaking = false;
         silenceFrames = 0;
         
         if (currentAudioBuffer.length >= MIN_AUDIO_FRAMES) {
           // Process audio buffer
-          processAudioBuffer(currentAudioBuffer);
+          isProcessing = true;
+          processAudioBuffer(currentAudioBuffer).finally(() => {
+            isProcessing = false;
+          });
         }
         
         // Reset buffer
@@ -114,7 +122,7 @@ function registerIpcHandlers() {
     }
     avgAmplitude /= chunk.length;
 
-    if (avgAmplitude > 0.01) { // Threshold for speech
+    if (avgAmplitude > micVadThreshold) { // Threshold for speech (calibrated)
       micSilenceFrames = 0;
       if (!isMicSpeaking) {
         isMicSpeaking = true;
@@ -122,11 +130,14 @@ function registerIpcHandlers() {
       }
     } else if (isMicSpeaking) {
       micSilenceFrames++;
-      if (micSilenceFrames >= MIC_SILENCE_THRESHOLD) {
+      if (micSilenceFrames >= 15) { // 15 frames of silence to stop processing
         isMicSpeaking = false;
         micSilenceFrames = 0;
         if (currentMicAudioBuffer.length >= MIC_MIN_AUDIO_FRAMES) {
-          processMicAudioBuffer(currentMicAudioBuffer);
+          isMicProcessing = true;
+          processMicAudioBuffer(currentMicAudioBuffer).finally(() => {
+            isMicProcessing = false;
+          });
         }
         currentMicAudioBuffer = new Float32Array();
       }
@@ -505,11 +516,12 @@ function registerIpcHandlers() {
       const store = getStore();
       const currentStatus = getMicAudioCaptureStatus();
       const deviceId = store.get('micAudioDeviceId');
+      const vadThreshold = store.get('vadThreshold', 0.01);
       if (currentStatus) {
         stopMicAudioCapture();
         return { success: true, isActive: false };
       } else {
-        startMicAudioCapture(deviceId);
+        startMicAudioCapture(deviceId, vadThreshold);
         return { success: true, isActive: true };
       }
     } catch (err) {

@@ -165,14 +165,13 @@ async function _transcribeGemini(apiKey, audioBuffer, mimeType) {
  */
 function toFloat32Array(buf) {
   if (buf instanceof Float32Array) return buf;
-
-  const nodeBuf = Buffer.isBuffer(buf) ? buf : Buffer.from(buf);
+  return new Float32Array(Buffer.from(buf));
   
-  // Create a Float32Array directly with the correct offset and length
-  // Important: nodeBuf.buffer is the underlying ArrayBuffer, nodeBuf has offset and length
+  
+  
   const float32Array = new Float32Array(
-    nodeBuf.buffer,
-    nodeBuf.byteOffset,
+    
+    
     nodeBuf.byteLength / 4 // Float32 is 4 bytes per element
   );
   

@@ -109,6 +109,18 @@ function initStore() {
         type: 'string',
         default: '',
       },
+      vadThreshold: {
+        type: 'number',
+        default: 0.01,
+      },
+      noiseFloor: {
+        type: 'number',
+        default: 0,
+      },
+      chatHistory: {
+        type: 'array',
+        default: [],
+      },
     },
   });
 }

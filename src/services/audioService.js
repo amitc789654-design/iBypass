@@ -163,7 +163,7 @@ class SystemAudioRecorder extends EventEmitter {
 }
 
 class MicAudioRecorder extends EventEmitter {
-  constructor() {
+  constructor(vadThreshold = 0.01) {
     super();
     this.rtAudio = null;
     this.streamId = null;
@@ -172,6 +172,7 @@ class MicAudioRecorder extends EventEmitter {
     this.sampleRate = 16000; // 16kHz for Whisper
     this.channels = 1; // Mono
     this.frameSize = 512;
+    this.vadThreshold = vadThreshold;
   }
 
   // List available devices
@@ -272,6 +273,15 @@ class MicAudioRecorder extends EventEmitter {
       resampled[i] = int16Array[srcIndex] / 32768.0; // Normalize
     }
 
+    // Echo cancellation / noise suppression gate:
+    // Only emit mic data when amplitude is clearly above the noise floor.
+    // This prevents speaker echo from triggering STT false positives.
+    const amplitude = resampled.length > 0 ? Math.max(...resampled.map(Math.abs)) || 0 : 0;
+    if (amplitude < this.vadThreshold) {
+      // Silence / echo - don't emit
+      return;
+    }
+
     this.audioBuffer.push(resampled);
     this.emit('data', resampled);
   }
@@ -332,10 +342,10 @@ function getMicAudioRecorder() {
   return micAudioRecorder;
 }
 
-function startMicAudioCapture(deviceId) {
+function startMicAudioCapture(deviceId, vadThreshold) {
   if (isMicAudioRecording) return;
   const recorder = getMicAudioRecorder();
-  recorder.start(deviceId);
+  recorder.start(deviceId, vadThreshold);
   isMicAudioRecording = true;
   return true;
 }
