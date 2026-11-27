@@ -87,7 +87,7 @@ function _parseMessageToParts(content) {
 async function _streamGemini(config, systemPrompt, userPrompt, conversationHistory, inlineImages, onChunk) {
   const genAI = new GoogleGenerativeAI(config.apiKey);
   const model = genAI.getGenerativeModel({ 
-    model: config.model || 'gemini-2.0-flash',
+    model: config.model || 'gemini-1.5-flash',
     systemInstruction: systemPrompt
   });
 
@@ -555,7 +555,7 @@ async function validateApiKey({ provider, apiKey, model }) {
   try {
     if (serviceProvider === 'gemini') {
       const genAI = new GoogleGenerativeAI(apiKey);
-      const m = genAI.getGenerativeModel({ model: model || 'gemini-2.0-flash' });
+      const m = genAI.getGenerativeModel({ model: model || 'gemini-1.5-flash' });
       await m.generateContent('Hi');
       return { valid: true, message: 'Valid', credits: 'Available' };
     }
@@ -654,7 +654,7 @@ async function summarizeText({ text, provider, apiKey, model }) {
 
   if (serviceProvider === 'gemini') {
     const genAI = new GoogleGenerativeAI(apiKey);
-    const m = genAI.getGenerativeModel({ model: model || 'gemini-2.0-flash' });
+    const m = genAI.getGenerativeModel({ model: model || 'gemini-1.5-flash' });
     const result = await m.generateContent(prompt);
     return result.response.text();
   }
@@ -708,7 +708,7 @@ Return clean Markdown. Be factual — only use information from the resume.`;
 
   if (serviceProvider === 'gemini') {
     const genAI = new GoogleGenerativeAI(apiKey);
-    const m = genAI.getGenerativeModel({ model: model || 'gemini-2.0-flash' });
+    const m = genAI.getGenerativeModel({ model: model || 'gemini-1.5-flash' });
     const result = await m.generateContent(prompt);
     return result.response.text();
   }

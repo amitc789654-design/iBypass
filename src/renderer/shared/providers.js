@@ -51,12 +51,10 @@ window.PROVIDER_CATALOG = {
       'Gemini 2.0 Flash-Lite', 'Gemini 1.5 Pro', 'Gemini 1.5 Flash'
     ],
     apiModels: {
-      'Gemini 2.5 Pro': 'gemini-2.5-pro-preview-06-05',
-      'Gemini 2.5 Flash': 'gemini-2.5-flash-preview-05-20',
-      'Gemini 2.0 Flash': 'gemini-2.0-flash',
-      'Gemini 2.0 Flash-Lite': 'gemini-2.0-flash-lite',
       'Gemini 1.5 Pro': 'gemini-1.5-pro',
       'Gemini 1.5 Flash': 'gemini-1.5-flash',
+      'Gemini 2.0 Flash': 'gemini-1.5-flash',
+      'Gemini 2.0 Flash-Lite': 'gemini-1.5-flash',
     },
     modelCapabilities: {
       'Gemini 2.5 Pro':       { vision: true, audio: true, stt: true },
