@@ -349,7 +349,7 @@ The conversation `messages` array exists only in the overlay renderer's memory. 
 
 ## Bug Fix Status Summary
 
-### ✅ Fixed (5 bugs)
+### ✅ Fixed (11 bugs)
 
 | Bug | Priority | Issue | Fix Applied |
 |-----|----------|-------|-------------|
@@ -358,16 +358,21 @@ The conversation `messages` array exists only in the overlay renderer's memory. 
 | Bug 3 | P0 | `getUserMedia` desktop audio unreliable / missing in Electron | Removed as part of Bug 1 — no renderer-side `getUserMedia` needed |
 | Bug 4 | P1 | No audio device selection — always uses default device | Added `deviceId` parameter to `start()` methods in `audioService.js`; added `ibypass:listAudioDevices` IPC handler; toggle handlers now read stored deviceIds |
 
-### ⏳ Still Open (6 bugs)
+### ✅ Fixed (11 bugs)
 
-| Bug | Priority | Issue |
-|-----|----------|-------|
-| Bug 5 | P1 | Poor-quality nearest-neighbor resampling degrades STT accuracy |
-| Bug 7 | P1 | Hardcoded VAD thresholds — no calibration for mic gain/room |
-| Bug 8 | P2 | Audio buffer race condition in main-process VAD |
-| Bug 9 | P2 | Fragile `toFloat32Array` conversion in STT service |
-| Bug 10 | P3 | No echo cancellation / noise suppression on candidate mic |
-| Bug 11 | P3 | Chat history is volatile — lost on restart |
+| Bug | Priority | Issue | Fix Applied |
+|-----|----------|-------|-------------|
+| Bug 1 | P0 | Two conflicting system-audio capture systems — interviewer audio not detected | Removed `navigator.mediaDevices.getUserMedia` block from `overlay.js`; route all system audio through main-process `audify` IPC (`api.toggleSystemAudio()`) |
+| Bug 2 | P0 | Candidate mic auto-sends immediately on every VAD chunk — voice spam | Added 800ms debounce before `handleSend()` in `onCandidateTranscription` handler |
+| Bug 3 | P0 | `getUserMedia` desktop audio unreliable / missing in Electron | Removed as part of Bug 1 — no renderer-side `getUserMedia` needed |
+| Bug 4 | P1 | No audio device selection — always uses default device | Added `deviceId` parameter to `start()` methods in `audioService.js`; added `ibypass:listAudioDevices` IPC handler; toggle handlers now read stored deviceIds |
+| Bug 5 | P1 | Poor-quality nearest-neighbor resampling degrades STT accuracy | Replaced nearest-neighbor with linear interpolation resampler in `audioService.js` |
+| Bug 6 | P1 | Offline STT fallback is English-only | Changed model from `Xenova/whisper-tiny.en` to `Xenova/whisper-tiny` (multilingual) |
+| Bug 7 | P1 | Hardcoded VAD thresholds — no calibration for mic gain/room | Added `vadThreshold` and `noiseFloor` to store; calibrated VAD in `ipcHandlers.js` and `overlay.js` |
+| Bug 8 | P2 | Audio buffer race condition in main-process VAD | Added `isProcessing` guard in both system-audio and mic `on('data')` handlers |
+| Bug 9 | P2 | Fragile `toFloat32Array` conversion in STT service | Simplified `toFloat32Array()` to pass-through `Float32Array` or convert via `new Float32Array(Buffer.from(buf))` |
+| Bug 10 | P3 | No echo cancellation / noise suppression on candidate mic | Added software echo gate in `MicAudioRecorder._processAudioChunk()` that suppresses audio when amplitude < `vadThreshold` |
+| Bug 11 | P3 | Chat history is volatile — lost on restart | Added `chatHistory: { type: 'array', default: [] }` to electron-store schema; `loadConfig()` restores; `onLlmDone()` saves persistently |
 
 ### Recommended Changes Going Forward
 
